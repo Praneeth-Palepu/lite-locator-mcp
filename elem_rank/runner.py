@@ -35,7 +35,10 @@ PLAN = """Convert the manual test case into JSON steps for a test runner. Ops:
 open(value=url) | click(target) | type(target, value) | select(target, value=option label) | check(target) |
 uncheck(target) | press(value=key, e.g. Enter, Tab) | back | verify_text(value=text that must be visible) |
 verify_absent(value=text that must not be shown) | verify_url(value=part of the URL) |
-verify_value(target, value=expected value or text of that one element)
+verify_value(target, value=expected value or text of that one element) |
+hover(target) | scroll(target=element to bring into view, or value=down|up|top|bottom) |
+upload(target=the file field, value=file path) | drag(target=what to drag, value=where to drop it) |
+wait(value=seconds, or the text to wait for) | verify_count(target=what is counted, value=number, "at least N" or "at most N")
 "step" is the original sentence. target describes the element in plain words. "X is listed / shown" -> verify_text
 with X; "is not listed" / "no longer listed" -> verify_absent; an exact message in quotes -> verify_text with that
 message; "the field / badge / first item shows N" -> verify_value. A verify value is only the text expected on the page
@@ -74,9 +77,14 @@ ANY = re.compile(r"\b(?:any|some|a random|whichever)\b(?! of the following)", re
 
 FIT = {"type": {"textbox", "searchbox", "spinbutton", "combobox"}, "select": {"combobox", "listbox"},
        "check": {"checkbox", "radio", "switch"}, "uncheck": {"checkbox", "switch"}}
-ACTION = {"click": "click", "type": "fill", "select": "select", "check": "check", "uncheck": "uncheck"}
+ACTION = {"click": "click", "type": "fill", "select": "select", "check": "check", "uncheck": "uncheck",
+          "hover": "hover"}
 CODE = {"click": ".click()", "fill": ".fill({v})", "select": ".selectOption({{ label: {v} }})", "check": ".check()",
-        "uncheck": ".uncheck()"}
+        "uncheck": ".uncheck()", "hover": ".hover()"}
+# what verify_count counts when the target is a kind of element rather than a text
+COUNT_ROLES = {"row": "row", "link": "link", "button": "button", "heading": "heading", "image": "img",
+               "img": "img", "checkbox": "checkbox", "radio": "radio", "option": "option", "tab": "tab",
+               "listitem": "listitem", "list item": "listitem", "textbox": "textbox", "cell": "cell"}
 # short visible texts of test-id elements: what an action changed (a badge 1 -> 2), to wait on in the script
 MARKS_JS = """() => { const out = {}, seen = new Set();
   for (const e of document.querySelectorAll('[data-test],[data-testid],[data-qa]')) {
@@ -146,8 +154,12 @@ class Result:
                 f"{fn}({_q(title)}, async ({{ page }}) => {{\n{body}\n}});\n")
 
 
+EXTRA_OPS = {"scroll", "upload", "drag", "wait", "verify_count"}
+
+
 class TestRunner:
     __test__ = False    # not a pytest test class
+    wait_text = 15.0    # seconds a wait(text) step waits for the text
 
     def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None):
         """llm: a LangChain chat model (anything with .invoke returning a message) or a function prompt -> text.
@@ -196,11 +208,14 @@ class TestRunner:
             elif not s.get("step"):
                 s["step"] = " ".join(str(x) for x in (s.get("op"), s.get("target"), s.get("value")) if x)
         for s in steps:     # values must come from the test case: repair copies the model garbled
+            if isinstance(s.get("value"), (int, float)) and not isinstance(s.get("value"), bool):
+                s["value"] = str(s["value"])        # {"op": "verify_count", "value": 3}
             text = s.get("step", "")
             src = text if text and text in case else case    # the model's own wording: check values against the case
             if s.get("op") == "open" and not re.search(r"https?://", str(s.get("value") or "") + text):
                 s["op"], s["target"] = "click", s.get("target") or s.get("value") or text     # "open the cart"
-            if (s.get("op") or "").startswith("verify") and not s.get("value") and s.get("op") != "verify_url":
+            if (s.get("op") or "").startswith("verify") and not s.get("value") \
+                    and s.get("op") not in ("verify_url", "verify_count"):
                 quoted = re.search(r"[\"“](.+?)[\"”]", text)    # the model left the value out: take it from the step
                 s["value"] = quoted[1] if quoted else (_respan(s["target"], src) if s.get("target") else None)
             v = s.get("value")
@@ -299,15 +314,15 @@ class TestRunner:
         return js, stable or lv
 
     # ---------- running ----------
-    def _until(self, cond):
-        t0 = time.time()
+    def _until(self, cond, limit=None):
+        t0, limit = time.time(), limit or self.wait
         while True:
             try:
                 if cond():
                     return True
             except Exception:  # noqa: S110 - page still changing: try again
                 pass
-            if time.time() - t0 > self.wait:
+            if time.time() - t0 > limit:
                 return False
             time.sleep(0.3)
 
@@ -372,6 +387,8 @@ class TestRunner:
             return ok, "url ok" if ok else f"url is {page.url}", "-"
         if op == "verify_value":
             return self._verify_value(page, s, str(v or ""), lines)
+        if op in EXTRA_OPS:
+            return getattr(self, "_op_" + op)(page, s, v, lines)
         action = ACTION.get(op)
         if not action:
             return False, f"unknown step type {op!r}", "-"
@@ -405,6 +422,129 @@ class TestRunner:
             hit, who = self.pick(page, s, op, exclude=tried,
                                  note=f"Clicking {hit['doc']} changed nothing on the page.\n")
         return False, "no matching element", who
+
+    # ---------- operations beyond click / type / verify ----------
+    def _op_scroll(self, page, s, v, lines):
+        """scroll(value=down|up|top|bottom) moves the page; scroll(target=...) brings that element into view (lists
+        that load more as you go, content below the fold)."""
+        way = str(v or "").strip().lower()
+        js = {"down": "window.scrollBy(0, window.innerHeight)", "up": "window.scrollBy(0, -window.innerHeight)",
+              "top": "window.scrollTo(0, 0)", "bottom": "window.scrollTo(0, document.body.scrollHeight)"}.get(way)
+        if js:
+            page.evaluate(f"() => {js}")
+            self._settle_short(page)
+            lines.append(f"await page.evaluate(() => {js});")
+            lines.append("await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});")
+            return True, f"scrolled {way}", "-"
+        hit, who = self.pick(page, s, "scroll")
+        if not hit:
+            return False, "no matching element to scroll to", who
+        jsl, lv = self.code_loc(page, hit, s["step"])
+        lv.scroll_into_view_if_needed()
+        self._settle_short(page)
+        lines.append(f"await {jsl}.scrollIntoViewIfNeeded();")
+        return True, "scrolled into view", who
+
+    @staticmethod
+    def _settle_short(page):
+        try:
+            page.wait_for_load_state("networkidle", timeout=3000)
+        except Exception:  # noqa: S110 - pages that never go idle
+            pass
+
+    def _op_upload(self, page, s, v, lines):
+        """upload(target=the file field, value=path): file fields are often hidden behind a styled button, so they
+        are taken from the page's file inputs (by their label when there are several), not from the ranking."""
+        if not v:
+            return False, "the plan has no file path for this upload", "-"
+        inputs = page.locator("input[type=file]")
+        n = inputs.count()
+        target = (s.get("target") or "").strip()
+        el, code = None, None
+        if n == 1:
+            el, code = inputs, "page.locator('input[type=\"file\"]')"
+        elif n > 1:
+            lab = re.sub(r"\b(the|a|an|file|field|input|upload|button|chooser)\b", " ", target, flags=re.I).strip()
+            for cand, c in ((page.get_by_label(lab, exact=False), f"page.getByLabel({_q(lab)})"),
+                             (page.locator(f"input[type=file][name*={_q(lab)} i], input[type=file][id*={_q(lab)} i]"),
+                              f"page.locator('input[type=\"file\"][name*={_q(lab)} i]')")) if lab else ():
+                if cand.count() == 1:
+                    el, code = cand, c
+                    break
+        if el is None:
+            return False, f"{n} file fields on the page and none matches {target!r}" if n else "no file field on the page", "-"
+        el.set_input_files(v)
+        self._settle_short(page)
+        lines.append(f"await {code}.setInputFiles({_q(v)});")
+        return True, f"uploaded {v}", "library"
+
+    def _op_drag(self, page, s, v, lines):
+        """drag(target=source, value=destination): both are found like any element; the script uses dragTo."""
+        if not v:
+            return False, "the plan has no drop target for this drag", "-"
+        src_step = dict(s, query=f"Drag {s.get('target') or s['step']}")
+        dst_step = dict(s, query=f"Drop target {v}", target=str(v))
+        src, who = self.pick(page, src_step, "drag")
+        dst, who2 = self.pick(page, dst_step, "drag")
+        if not src or not dst:
+            return False, "source or drop target not found", who if not src else who2
+        js1, l1 = self.code_loc(page, src, s["step"])
+        js2, l2 = self.code_loc(page, dst, s["step"])
+        l1.drag_to(l2)
+        self._settle_short(page)
+        self.last_change = f"Dragged {src['doc'][:60]} onto {dst['doc'][:60]}"
+        lines.append(f"await {js1}.dragTo({js2});")
+        return True, self.last_change, who if who == who2 else "llm"
+
+    def _op_wait(self, page, s, v, lines):
+        """wait(value=seconds) pauses (at most 30 s); wait(value=text) waits up to 15 s for that text to be shown
+        (an export finishing, a spinner ending)."""
+        v = str(v or "").strip()
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?)?", v, re.I)
+        if m:
+            secs = min(float(m[1]), 30.0)
+            page.wait_for_timeout(int(secs * 1000))
+            lines.append(f"await page.waitForTimeout({int(secs * 1000)});")
+            return True, f"waited {secs:g} s", "-"
+        if not v:
+            return False, "the plan has no time or text to wait for", "-"
+        ok = self._until(lambda: page.get_by_text(v).filter(visible=True).count() > 0, limit=self.wait_text)
+        lines.append(f"await expect(page.getByText({_q(v)}).filter({{ visible: true }}).first())"
+                     ".toBeVisible({ timeout: " + str(int(self.wait_text * 1000)) + " });")
+        return ok, "appeared" if ok else f"text did not appear within {self.wait_text:g} s: {v}", "-"
+
+    def _op_verify_count(self, page, s, v, lines):
+        """verify_count(target, value): how many visible elements there are. target is a kind of element (rows, links,
+        buttons, headings, images, checkboxes, options, tabs, list items, cells) or a text; value is N, "at least N"
+        or "at most N"."""
+        m = re.search(r"(at least|at most|>=|<=|>|<)?\s*(\d+)", str(v or ""), re.I)
+        if not m:
+            return False, "the plan has no number for this count", "-"
+        rel, n = (m[1] or "=").lower(), int(m[2])
+        t = (s.get("target") or "").strip()
+        key = re.sub(r"\b(the|all|visible|shown|listed|of|number)\b", " ", t, flags=re.I).strip().lower()
+        key = re.sub(r"(?<=\w)(es|s)$", "", key) if key not in COUNT_ROLES else key
+        if key in COUNT_ROLES:
+            sel, code = page.get_by_role(COUNT_ROLES[key]), f"page.getByRole({_q(COUNT_ROLES[key])})"
+        else:
+            sel, code = page.get_by_text(t), f"page.getByText({_q(t)})"
+        ok_of = {"=": lambda c: c == n, "at least": lambda c: c >= n, ">=": lambda c: c >= n,
+                 "at most": lambda c: c <= n, "<=": lambda c: c <= n, ">": lambda c: c > n, "<": lambda c: c < n}[rel]
+        got = [0]
+
+        def check():
+            got[0] = sel.filter(visible=True).count()
+            return ok_of(got[0])
+        ok = self._until(check)
+        visible = f"{code}.filter({{ visible: true }})"
+        if rel == "=":
+            lines.append(f"await expect({visible}).toHaveCount({n});")
+        else:
+            matcher = {"at least": "toBeGreaterThanOrEqual", ">=": "toBeGreaterThanOrEqual",
+                       "at most": "toBeLessThanOrEqual", "<=": "toBeLessThanOrEqual",
+                       ">": "toBeGreaterThan", "<": "toBeLessThan"}[rel]
+            lines.append(f"await expect.poll(async () => await {visible}.count()).{matcher}({n});")
+        return ok, f"{got[0]} found ({rel} {n})" if ok else f"found {got[0]}, expected {rel} {n}", "-"
 
     def _has_fit(self, page, s, op):
         return any(h["role"] in FIT[op] for h in self.loc.find(page, s.get("query") or s["step"], max=8))

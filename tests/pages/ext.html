@@ -1,0 +1,19 @@
+<!doctype html><title>Ext</title>
+<body style="margin:0">
+<nav><button id="menu">Products</button>
+<ul id="sub" hidden><li><a href="#" id="sublink" onclick="document.getElementById('msg').textContent='Tools chosen';return false">Tools</a></li></ul></nav>
+<script>
+const m=document.getElementById('menu');
+m.addEventListener('mouseenter',()=>document.getElementById('sub').hidden=false);
+</script>
+<p id="msg"></p>
+<label>Resume <input type="file" id="resume" onchange="document.getElementById('msg2').textContent='File: '+this.files[0].name"></label>
+<p id="msg2"></p>
+<div id="drag" draggable="true" style="width:80px;height:30px;background:#cde" ondragstart="event.dataTransfer.setData('t','x')">Card A</div>
+<div id="drop" style="width:200px;height:60px;background:#eee;margin:10px" ondragover="event.preventDefault()" ondrop="event.preventDefault();this.textContent='Dropped: Card A'">Done column</div>
+<ul id="list"><li>Item 1</li><li>Item 2</li><li>Item 3</li><li>Item 4</li></ul>
+<div style="height:2500px"></div>
+<button id="more" onclick="this.insertAdjacentHTML('afterend','<p>Loaded more results</p>')">Load more</button>
+<button id="slow" onclick="setTimeout(()=>{document.getElementById('msg3').textContent='Export ready'},1500)">Start export</button>
+<p id="msg3"></p>
+</body>
