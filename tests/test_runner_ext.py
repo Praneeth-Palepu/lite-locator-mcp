@@ -276,3 +276,46 @@ def test_replan_repairs_a_wrong_step(page, site):
     # without replanning the same plan stops at the wrong step
     plain, _ = _dyn(page, site, wrong)
     assert not plain.passed and len(plain.log) == 2
+
+
+def _inputs(page, site, steps):
+    first = {"step": f"Open {site}/inputs.html", "op": "open", "value": f"{site}/inputs.html"}
+    return TestRunner(Scripted([first] + steps), wait=3).run(page, "case")
+
+
+def test_type_keys_triggers_key_events(page, site):
+    plain = _inputs(page, site, [
+        {"step": "Type Pune in the City field", "op": "type", "target": "City field", "value": "Pune"},
+        {"step": "Verify Suggestion for Pune", "op": "verify_text", "value": "Suggestion for Pune"}])
+    assert not plain.passed        # fill() sets the value without key events: no suggestion list
+    res = _inputs(page, site, [
+        {"step": "Type Pune in the City field", "op": "type_keys", "target": "City field", "value": "Pune"},
+        {"step": "Verify Suggestion for Pune", "op": "verify_text", "value": "Suggestion for Pune"}])
+    assert res.passed, why(res)
+    assert "pressSequentially" in "\n".join(res.lines)
+
+
+def test_select_by_label_value_and_position(page, site):
+    for value, shown, key in (("Large", "Size is l", "label"), ("m", "Size is m", "value"),
+                              ("1st option", "Size is s", "index"), ("medium", "Size is m", "label")):
+        page.goto(f"{site}/inputs.html")
+        res = _inputs(page, site, [
+            {"step": f"Select {value} in Size", "op": "select", "target": "Size dropdown", "value": value},
+            {"step": f"Verify {shown}", "op": "verify_text", "value": shown}])
+        assert res.passed, f"{value}: {why(res)}"
+        assert f"selectOption({{ {key}:" in "\n".join(res.lines), (value, res.lines)
+
+
+def test_select_in_a_custom_dropdown(page, site):
+    res = _inputs(page, site, [
+        {"step": "Select Japan in Country", "op": "select", "target": "Country dropdown", "value": "Japan"},
+        {"step": "Verify Country is Japan", "op": "verify_text", "value": "Country is Japan"}])
+    assert res.passed, why(res)
+    assert "getByRole('option'" in "\n".join(res.lines)
+
+
+def test_select_of_a_missing_option_fails_fast(page, site):
+    import time
+    t0 = time.time()
+    res = _inputs(page, site, [{"step": "Select Huge in Size", "op": "select", "target": "Size dropdown", "value": "Huge"}])
+    assert not res.passed and time.time() - t0 < 60

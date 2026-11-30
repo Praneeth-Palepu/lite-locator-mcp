@@ -428,11 +428,71 @@ async def aobserve(page):
     return Snap(page.url, await page.title(), _with_frames(await page.locator("body").aria_snapshot(), parts))
 
 
+_OPTS_JS = "e => e.options ? [...e.options].map(o => [(o.label || o.text || '').trim(), o.value]) : null"
+
+
+def _match_option(opts, value):
+    """select_option keyword arguments for `value` among opts [(label, value)]: its label (any case), else its value
+    attribute, else its 1-based position ("2", "#2", "2nd option"), else a label that contains it. Anything that is not
+    a native <select> (opts is None) or has no such option keeps the plain label form."""
+    import re
+    v = str(value if value is not None else "").strip()
+    if not opts:
+        return {"label": value}
+    for lab, _ in opts:
+        if lab == v:
+            return {"label": lab}
+    for lab, _ in opts:
+        if lab.lower() == v.lower():
+            return {"label": lab}
+    for _, val in opts:
+        if val and val.lower() == v.lower():
+            return {"value": val}
+    m = re.fullmatch(r"#?(\d+)(?:st|nd|rd|th)?(?:\s+option)?", v.lower())
+    if m and 1 <= int(m[1]) <= len(opts):
+        return {"index": int(m[1]) - 1}
+    for lab, _ in opts:
+        if v and v.lower() in lab.lower():
+            return {"label": lab}
+    return {"label": value}
+
+
+def select_args(el, value):
+    """How to choose `value` in a sync Locator (see _match_option)."""
+    try:
+        opts = el.evaluate(_OPTS_JS)
+    except Exception:
+        opts = None
+    return _match_option(opts, value)
+
+
+async def aselect_args(el, value):
+    try:
+        opts = await el.evaluate(_OPTS_JS)
+    except Exception:
+        opts = None
+    return _match_option(opts, value)
+
+
 def _do(el, action, value):
+    def keys():     # real key presses (autocomplete, masked fields, search-as-you-type): clear first, then type
+        el.fill("")
+        el.press_sequentially(value or "", delay=40)
     return {"click": lambda: el.click(), "dblclick": lambda: el.dblclick(), "hover": lambda: el.hover(),
             "fill": lambda: el.fill(value or ""), "type": lambda: el.press_sequentially(value or ""),
-            "select": lambda: el.select_option(label=value), "check": lambda: el.check(),
+            "keys": keys,
+            "select": lambda: el.select_option(**select_args(el, value)), "check": lambda: el.check(),
             "uncheck": lambda: el.uncheck(), "press": lambda: el.press(value or "Enter")}[action]
+
+
+async def _ado(el, action, value):
+    """_do for an async Locator: the action is run here."""
+    if action == "keys":
+        await el.fill("")
+        return await el.press_sequentially(value or "", delay=40)
+    if action == "select":
+        return await el.select_option(**await aselect_args(el, value))
+    return await _do(el, action, value)()
 
 
 def _extra(tabs, dialogs, dialog_choice):
@@ -504,7 +564,7 @@ async def aact(page, hit, action, value=None, wait_max=WAIT_MAX, dialog="dismiss
     page.context.on("page", on_page)
     page.on("dialog", on_dialog)
     try:
-        await _do(to_locator(page, hit), action, value)()
+        await _ado(to_locator(page, hit), action, value)
         t0 = time.time()
         try:
             await page.wait_for_load_state("networkidle", timeout=int(wait_max * 1000))

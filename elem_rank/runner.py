@@ -29,14 +29,15 @@ import time
 from dataclasses import dataclass, field
 
 from .frames import roots as frame_roots
-from .locate import Locator, act, to_locator
+from .locate import _OPTS_JS, Locator, _match_option, act, to_locator
 from .stable import ORDINAL, VOLATILE, stable_for
 
 PLAN = """Convert the manual test case into JSON steps for a test runner. Ops:
-open(value=url) | click(target) | type(target, value) | select(target, value=option label) | check(target) |
+open(value=url) | click(target) | type(target, value) | select(target, value=option text, its value or its position such as 2nd; custom dropdowns too) | check(target) |
 uncheck(target) | press(value=key, e.g. Enter, Tab) | back | verify_text(value=text that must be visible) |
 verify_absent(value=text that must not be shown) | verify_url(value=part of the URL) |
 verify_value(target, value=expected value or text of that one element) |
+type_keys(target, value) = type with real key presses, for search-as-you-type, autocomplete and masked fields |
 hover(target) | scroll(target=element to bring into view, or value=down|up|top|bottom) |
 upload(target=the file field, value=file path) | drag(target=what to drag, value=where to drop it) |
 wait(value=seconds, or the text to wait for) | switch_tab(value=first|last|previous|text in the tab title or URL) |
@@ -94,10 +95,11 @@ ANY = re.compile(r"\b(?:any|some|a random|whichever)\b(?! of the following)", re
 
 FIT = {"type": {"textbox", "searchbox", "spinbutton", "combobox"}, "select": {"combobox", "listbox"},
        "check": {"checkbox", "radio", "switch"}, "uncheck": {"checkbox", "switch"}}
+FIT["type_keys"] = FIT["type"]
 ACTION = {"click": "click", "type": "fill", "select": "select", "check": "check", "uncheck": "uncheck",
-          "hover": "hover"}
+          "hover": "hover", "type_keys": "keys"}
 CODE = {"click": ".click()", "fill": ".fill({v})", "select": ".selectOption({{ label: {v} }})", "check": ".check()",
-        "uncheck": ".uncheck()", "hover": ".hover()"}
+        "uncheck": ".uncheck()", "hover": ".hover()", "keys": ".pressSequentially({v}, {{ delay: 40 }})"}
 # what verify_count counts when the target is a kind of element rather than a text
 COUNT_ROLES = {"row": "row", "link": "link", "button": "button", "heading": "heading", "image": "img",
                "img": "img", "checkbox": "checkbox", "radio": "radio", "option": "option", "tab": "tab",
@@ -466,6 +468,18 @@ class TestRunner:
         tried = []
         while hit:
             js, lv = self.code_loc(page, hit, s["step"])
+            if action == "select" and not lv.evaluate("e => e.tagName === 'SELECT'"):
+                ok2, info2 = self._custom_select(page, lv, js, v, lines)       # a dropdown built from divs / a listbox
+                return ok2, info2, who
+            kw = None
+            if action == "select":
+                try:
+                    opts = lv.evaluate(_OPTS_JS)
+                except Exception:
+                    opts = None
+                kw = _match_option(opts, v)
+                if opts and v not in [o[0] for o in opts] and kw == {"label": v}:     # fail now, not after 30 s
+                    return False, f"no option {v!r} (options: {[o[0] for o in opts][:12]})", who
             m0 = self._marks(page)
             tabs = list(page.context.pages)
             res = act(page, lv, action, v, dialog="accept")      # alerts / confirms are accepted, like a user would
@@ -473,7 +487,13 @@ class TestRunner:
             self.dialogs += [m[2] for m in re.finditer(r"A browser dialog appeared: (['\"])(.*?)\1 \(it was", res)]
             changed = "No change detected" not in res or "dialog appeared" in res or "new tab opened" in res
             if action != "click" or changed or tried:
-                if not self._record_with_tab(page, tabs, f"await {js}{CODE[action].format(v=_q(v))};", lines):
+                code = f"await {js}{CODE[action].format(v=_q(v))};"
+                if action == "select":      # by label, value or position: whichever matched
+                    k, val = next(iter(kw.items()))
+                    code = f"await {js}.selectOption({{ {k}: {val if k == 'index' else _q(val)} }});"
+                elif action == "keys":      # clear the field, then press the keys
+                    code = f"await {js}.fill(''); " + code
+                if not self._record_with_tab(page, tabs, code, lines):
                     self._sync(page, res, m0, lines)
                 return True, res[:300], who
             tried.append(hit["locator"])     # clicked, nothing changed: let the LLM look at the shortlist again
@@ -746,6 +766,24 @@ class TestRunner:
         for x in new:       # steps the case's numbering can not map: keep their own wording
             x.setdefault("step", " ".join(str(y) for y in (x.get("op"), x.get("target"), x.get("value")) if y))
         return new
+
+    def _custom_select(self, page, lv, js, v, lines):
+        """A dropdown that is not a <select> (a button or div that opens a list): open it, click the option by name."""
+        if not v:
+            return False, "the plan has no option to select"
+        lv.click()
+        page.wait_for_timeout(300)
+        for opt, code in ((page.get_by_role("option", name=v, exact=True), f"page.getByRole('option', {{ name: {_q(v)}, exact: true }})"),
+                          (page.get_by_role("option", name=v), f"page.getByRole('option', {{ name: {_q(v)} }})"),
+                          (page.get_by_text(v, exact=True).filter(visible=True),
+                           f"page.getByText({_q(v)}, {{ exact: true }}).filter({{ visible: true }})")):
+            if opt.count() >= 1:
+                opt.first.click()
+                self._settle_short(page)
+                lines.append(f"await {js}.click();")
+                lines.append(f"await {code}.first().click();")
+                return True, f"opened the dropdown and chose {v}"
+        return False, f"the dropdown has no option {v!r}"
 
     def _has_fit(self, page, s, op):
         return any(h["role"] in FIT[op] for h in self.loc.find(page, s.get("query") or s["step"], max=8))

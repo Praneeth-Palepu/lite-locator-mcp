@@ -32,7 +32,10 @@
   };
   const byIds = (ids) => clean(ids.split(/\s+/).map(i => document.getElementById(i)).filter(Boolean).map(e => e.innerText || e.textContent).join(' '));
   const labelFor = (el) => {
-    if (el.labels && el.labels.length) return clean([...el.labels].map(l => l.innerText).join(' '));
+    if (el.labels && el.labels.length) {   // the label's own words: not the options of a <select> it wraps
+      const own = (l) => { const c = l.cloneNode(true); c.querySelectorAll('select,option,input,textarea,button').forEach(x => x.remove()); return c.textContent; };
+      return clean([...el.labels].map(own).join(' '));
+    }
     return '';
   };
   const accName = (el) => {

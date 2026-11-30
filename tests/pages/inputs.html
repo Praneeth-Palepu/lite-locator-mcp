@@ -1,0 +1,20 @@
+<!doctype html><title>Inputs</title>
+<h1>Inputs</h1>
+<label>City <input id="city" type="text" autocomplete="off"></label>
+<ul id="sug"></ul>
+<script>
+document.getElementById('city').addEventListener('keyup', e => {
+  document.getElementById('sug').innerHTML = e.target.value ? '<li>Suggestion for ' + e.target.value + '</li>' : '';
+});
+</script>
+<label>Size <select id="size"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></label>
+<p id="out"></p>
+<script>document.getElementById('size').onchange = e => document.getElementById('out').textContent = 'Size is ' + e.target.value;</script>
+<div>
+  <button id="cb" role="combobox" aria-expanded="false" aria-label="Country" onclick="document.getElementById('lb').hidden=false">Pick a country</button>
+  <ul id="lb" role="listbox" hidden>
+    <li role="option" onclick="document.getElementById('cb').textContent='India';document.getElementById('lb').hidden=true;document.getElementById('out2').textContent='Country is India'">India</li>
+    <li role="option" onclick="document.getElementById('cb').textContent='Japan';document.getElementById('lb').hidden=true;document.getElementById('out2').textContent='Country is Japan'">Japan</li>
+  </ul>
+</div>
+<p id="out2"></p>
