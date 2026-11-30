@@ -2,6 +2,31 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## Unreleased (branch runner-extended, not released)
+**What:** `TestRunner` handles cases it could not before. Existing behaviour is unchanged unless a plan uses the new
+steps (checked by the full existing test suite).
+- New steps: `hover`, `scroll` (to an element, or down / up / top / bottom), `upload` (file inputs, also hidden ones),
+  `drag` (source onto target), `wait` (seconds, or until a text shows), `verify_count` (exact / at least / at most;
+  of rows, links, buttons, headings, images, checkboxes, options, tabs, list items, cells, or of a text).
+- Tabs: a click that opens a tab is followed (the script waits for the popup and continues on it); `switch_tab`
+  (first / last / previous / by title or URL text) and `close_tab`.
+- Iframes (nested too) and open shadow DOM: elements are found, acted on and located through `frameLocator` chains;
+  what changed inside a frame is reported; `verify_text` / `verify_absent` / `wait` look in frames.
+- Values and flow: `save(target, value=name)` + `{name}` in later values (the script keeps a real variable);
+  `times: N` repeats a step; `optional: true` never fails the run; `if_text: "..."` runs a step only when that text
+  is shown (the script wraps it in an `if`); `replan=N` lets the planner rewrite the remaining steps after a failed
+  action (one extra LLM call with a page summary; off by default).
+- Typing and choosing: `type_keys` (real key presses, for autocomplete); `select` by label, value or position
+  ("2nd option"), and in dropdowns built from divs / listboxes; a missing option now fails at once (it took 60 s).
+- Script waits without test ids: elements with a plain id (not framework-generated, not timers), messages shown by the
+  action, and the URL when the new page has no usable title.
+- Fix: a label that wraps a `<select>` put the option texts into the select's name, so it was never found.
+**Not done / limits:** loops are unrolled at run time (no loop in the script); replan is off by default; closed shadow
+roots and cross-origin frames that Playwright cannot reach are not covered; HTML5 drag and drop only was tested.
+**Checked:** 57 new tests on local pages (tests/test_runner_ext.py) plus the existing suite: 145 passed. Known and
+unrelated: 2 evidence tests need `langchain_core` (not installed here) and 3 proxy tests fail on unmodified main in
+this environment. Generated scripts for tabs, frames, variables, select, hover / scroll / drag pass `node --check`.
+
 ## 0.2.1 (2026-11-07)
 **What:** cheaper writing when the same agent explores and then writes, plus fixes for Angular / React sites and
 negative tests.
