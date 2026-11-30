@@ -38,7 +38,8 @@ verify_absent(value=text that must not be shown) | verify_url(value=part of the 
 verify_value(target, value=expected value or text of that one element) |
 hover(target) | scroll(target=element to bring into view, or value=down|up|top|bottom) |
 upload(target=the file field, value=file path) | drag(target=what to drag, value=where to drop it) |
-wait(value=seconds, or the text to wait for) | verify_count(target=what is counted, value=number, "at least N" or "at most N")
+wait(value=seconds, or the text to wait for) | switch_tab(value=first|last|previous|text in the tab title or URL) |
+close_tab | verify_count(target=what is counted, value=number, "at least N" or "at most N")
 "step" is the original sentence. target describes the element in plain words. "X is listed / shown" -> verify_text
 with X; "is not listed" / "no longer listed" -> verify_absent; an exact message in quotes -> verify_text with that
 message; "the field / badge / first item shows N" -> verify_value. A verify value is only the text expected on the page
@@ -154,7 +155,7 @@ class Result:
                 f"{fn}({_q(title)}, async ({{ page }}) => {{\n{body}\n}});\n")
 
 
-EXTRA_OPS = {"scroll", "upload", "drag", "wait", "verify_count"}
+EXTRA_OPS = {"scroll", "upload", "drag", "wait", "verify_count", "switch_tab", "close_tab"}
 
 
 class TestRunner:
@@ -168,6 +169,7 @@ class TestRunner:
         strict: the LLM chooses every element (for re-running a failed case)."""
         self.llm, self.loc, self.margin, self.strict, self.wait = llm, locator or Locator(), margin, strict, wait
         self.planner, self.usage, self.last_change, self.dialogs = planner or llm, {}, "", []
+        self._switch = None     # the tab the run moves to after the current step
 
     # ---------- LLM ----------
     def ask(self, prompt, kind):
@@ -410,13 +412,14 @@ class TestRunner:
         while hit:
             js, lv = self.code_loc(page, hit, s["step"])
             m0 = self._marks(page)
+            tabs = list(page.context.pages)
             res = act(page, lv, action, v, dialog="accept")      # alerts / confirms are accepted, like a user would
             self.last_change = res
             self.dialogs += [m[2] for m in re.finditer(r"A browser dialog appeared: (['\"])(.*?)\1 \(it was", res)]
             changed = "No change detected" not in res or "dialog appeared" in res or "new tab opened" in res
             if action != "click" or changed or tried:
-                lines.append(f"await {js}{CODE[action].format(v=_q(v))};")
-                self._sync(page, res, m0, lines)
+                if not self._record_with_tab(page, tabs, f"await {js}{CODE[action].format(v=_q(v))};", lines):
+                    self._sync(page, res, m0, lines)
                 return True, res[:300], who
             tried.append(hit["locator"])     # clicked, nothing changed: let the LLM look at the shortlist again
             hit, who = self.pick(page, s, op, exclude=tried,
@@ -546,6 +549,64 @@ class TestRunner:
             lines.append(f"await expect.poll(async () => await {visible}.count()).{matcher}({n});")
         return ok, f"{got[0]} found ({rel} {n})" if ok else f"found {got[0]}, expected {rel} {n}", "-"
 
+    # ---------- tabs ----------
+    def _record_with_tab(self, page, tabs_before, line, lines):
+        """Write an action's script line. When the action opened a new tab, the script waits for it, and from then on
+        `page` is that tab (the same thing the run does). Returns True when a tab was opened."""
+        new = [p for p in page.context.pages if p not in tabs_before and not p.is_closed()]
+        if not new:
+            lines.append(line)
+            return False
+        tab = new[-1]
+        try:
+            tab.wait_for_load_state("domcontentloaded", timeout=10000)
+        except Exception:  # noqa: S110 - still loading: the next step waits for what it needs
+            pass
+        self._settle(tab)
+        lines += ["{ const popupPromise = page.waitForEvent('popup');", line,
+                  "  page = await popupPromise; await page.waitForLoadState('domcontentloaded'); }"]
+        title = tab.title()
+        if title and not VOLATILE.search(title):
+            lines.append(f"await expect(page).toHaveTitle({_q(title)});")
+        self._switch = tab
+        return True
+
+    def _op_switch_tab(self, page, s, v, lines):
+        """switch_tab(value=first | last | previous | text in the tab's title or URL)."""
+        tabs = [p for p in page.context.pages if not p.is_closed()]
+        way, k = str(v or "last").strip().lower(), None
+        here = tabs.index(page) if page in tabs else len(tabs) - 1
+        if way in ("first", "original", "main", "1"):
+            k = 0
+        elif way in ("last", "new", "newest", "latest"):
+            k = len(tabs) - 1
+        elif way in ("previous", "back", "other"):
+            k = max(here - 1, 0)
+        else:
+            k = next((i for i, p in enumerate(tabs) if way in (p.title() or "").lower() or way in p.url.lower()), None)
+        if k is None:
+            return False, f"no open tab matches {v!r} (open: {[p.url for p in tabs]})", "-"
+        tab = tabs[k]
+        tab.bring_to_front()
+        self._settle_short(tab)
+        lines.append(f"page = page.context().pages()[{k}]; await page.bringToFront();")
+        self._switch = tab
+        return True, f"now on tab {k + 1} of {len(tabs)}: {tab.url}", "-"
+
+    def _op_close_tab(self, page, s, v, lines):
+        """close_tab: close the current tab and go back to the one before it."""
+        tabs = [p for p in page.context.pages if not p.is_closed()]
+        if len(tabs) < 2:
+            return False, "this is the only tab; it is not closed", "-"
+        k = tabs.index(page) if page in tabs else len(tabs) - 1
+        back = tabs[k - 1] if k else tabs[1]
+        lines.append(f"{{ const tabs = page.context().pages(); const i = tabs.indexOf(page); await page.close(); "
+                     f"page = tabs[i ? i - 1 : 1]; await page.bringToFront(); }}")
+        page.close()
+        back.bring_to_front()
+        self._switch = back
+        return True, f"tab closed; now on {back.url}", "-"
+
     def _has_fit(self, page, s, op):
         return any(h["role"] in FIT[op] for h in self.loc.find(page, s.get("query") or s["step"], max=8))
 
@@ -563,13 +624,14 @@ class TestRunner:
             return False
         js, lv = self.code_loc(page, hits[k - 1], s["step"])
         m0 = self._marks(page)
+        tabs = list(page.context.pages)
         res = act(page, lv, "click", dialog="accept")
         if "No change detected" in res and "dialog appeared" not in res:
             return False
         self.last_change = res
         self.dialogs += [m[2] for m in re.finditer(r"A browser dialog appeared: (['\"])(.*?)\1 \(it was", res)]
-        lines.append(f"await {js}.click();")
-        self._sync(page, res, m0, lines)
+        if not self._record_with_tab(page, tabs, f"await {js}.click();", lines):
+            self._sync(page, res, m0, lines)
         return True
 
     def _sync(self, page, res, m0, lines):
@@ -626,11 +688,14 @@ class TestRunner:
         self.usage, self.last_change, self.dialogs = {}, "", []
         steps = steps or self.plan(case)
         lines, log = [], []
+        self._switch = None
         for s in steps:
             try:
                 ok, info, who = self.step(page, s, lines)
             except Exception as e:
                 ok, info, who = False, f"error: {str(e)[:200]}", "-"
+            if self._switch is not None:        # an action opened a tab (or the plan switched / closed one)
+                page, self._switch = self._switch, None
             log.append(dict(step=s.get("step"), op=s.get("op"), ok=ok, info=info, chosen_by=who))
             if not ok and not (s.get("op") or "").startswith("verify"):
                 break   # an action failed: later steps would run on the wrong page

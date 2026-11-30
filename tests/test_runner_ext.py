@@ -100,3 +100,40 @@ def test_plan_prompt_lists_the_new_ops():
     TestRunner(llm).plan("1. x")
     p = llm.prompts[0]
     assert all(w in p for w in ("hover(", "scroll(", "upload(", "drag(", "wait(", "verify_count("))
+
+
+def _tabs(page, site, steps):
+    s0 = [{"step": "Open {site}/tabs.html", "op": "open", "value": "{site}/tabs.html"}]
+    steps = [dict(x, step=x["step"].format(site=site)) for x in s0 + steps]
+    steps[0]["value"] = f"{site}/tabs.html"
+    return TestRunner(FakeLLM(steps), wait=2).run(page, "case")
+
+
+def test_link_opening_a_new_tab_is_followed(page, site):
+    res = _tabs(page, site, [
+        {"step": "Click Open the report", "op": "click", "target": "Open the report link"},
+        {"step": "Verify Quarterly report", "op": "verify_text", "value": "Quarterly report"},
+        {"step": "Switch to the first tab", "op": "switch_tab", "value": "first"},
+        {"step": "Verify Home page", "op": "verify_text", "value": "Home page"},
+        {"step": "Switch to the tab titled Report", "op": "switch_tab", "value": "report"},
+        {"step": "Close the tab", "op": "close_tab"},
+        {"step": "Verify Home page again", "op": "verify_text", "value": "Home page"}])
+    assert res.passed, why(res)
+    code = "\n".join(res.lines)
+    assert "waitForEvent('popup')" in code and "page = await popupPromise" in code
+    assert "await page.close();" in code and "pages()[0]" in code
+    assert len(page.context.pages) == 1          # the report tab was closed
+
+
+def test_window_open_button_is_followed(page, site):
+    res = _tabs(page, site, [
+        {"step": "Click Open report in popup", "op": "click", "target": "Open report in popup button"},
+        {"step": "Verify Report body text", "op": "verify_text", "value": "Report body text"}])
+    assert res.passed, why(res)
+
+
+def test_switch_to_a_missing_tab_fails_clearly(page, site):
+    res = _tabs(page, site, [{"step": "Switch to the Invoice tab", "op": "switch_tab", "value": "invoice"}])
+    assert not res.passed and "no open tab matches" in res.log[-1]["info"]
+    only = _tabs(page, site, [{"step": "Close the tab", "op": "close_tab"}])
+    assert not only.passed and "only tab" in only.log[-1]["info"]
