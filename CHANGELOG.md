@@ -23,7 +23,7 @@ steps (checked by the full existing test suite).
 - Fix: a label that wraps a `<select>` put the option texts into the select's name, so it was never found.
 **Not done / limits:** loops are unrolled at run time (no loop in the script); replan is off by default; closed shadow
 roots and cross-origin frames that Playwright cannot reach are not covered; HTML5 drag and drop only was tested.
-**Checked:** 57 new tests on local pages (tests/test_runner_ext.py) plus the existing suite: 145 passed. Known and
+**Checked:** 31 new tests on local pages (tests/test_runner_ext.py) plus the existing suite: 145 passed. Known and
 unrelated: 2 evidence tests need `langchain_core` (not installed here) and 3 proxy tests fail on unmodified main in
 this environment. Generated scripts for tabs, frames, variables, select, hover / scroll / drag pass `node --check`.
 
