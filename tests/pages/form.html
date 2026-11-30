@@ -1,0 +1,13 @@
+<!doctype html><title>Address</title><h1>Address</h1>
+<label>First name * <input id="f" required></label>
+<label>Street * <input id="s" required></label>
+<label>City * <input id="c" required></label>
+<label>Country * <select id="k" required><option value="">Your country *</option><option>India</option><option>Germany</option></select></label>
+<label>Notes <input id="n"></label>
+<button id="go" disabled>Proceed</button><p id="r" hidden>Next step</p>
+<script>
+const ins=[...document.querySelectorAll('[required]')];
+const chk=()=>{document.getElementById('go').disabled=!ins.every(e=>e.value.trim()&&!e.value.startsWith('Your'))};
+ins.forEach(e=>e.addEventListener('input',chk));ins.forEach(e=>e.addEventListener('change',chk));
+document.getElementById('go').onclick=()=>document.getElementById('r').hidden=false;
+</script>

@@ -111,6 +111,13 @@ code, and a value mismatch is shown to the LLM before the step fails; values com
 the model's copy of it. Step types: open, click, type, type_keys, select, check, uncheck, press, back, hover, scroll, upload, drag, wait,
 switch_tab, close_tab, save, and the checks verify text / absent / URL / value / count.
 
+Healing and vague cases (0.2.3): the runner heals itself with a budget, not an agent loop. A wrong click that changed the
+page is undone (`backtrack=1`, the last 3 clicks are checkpoints), an element behind a collapsed menu is reached with
+one reasoning call (the planner model), and `replan=2` rewrites the rest of the case from the current page. Pass
+`base_url="https://shop.example"` when the case says "go to the shop" without an address; `fill_form` fills "the
+address details" with realistic values; values the test case never gave are not asserted. `res.events` lists every
+recovery, `runner.unverified` the clicks accepted without proof. Clicks fail after `action_timeout` (10 s).
+
 More complex cases (0.2.2):
 
 - **Beyond clicks and typing:** `hover` (menus that open on hover), `scroll` (to an element, or down / up / top /
@@ -122,7 +129,7 @@ More complex cases (0.2.2):
   checked, and the script uses `frameLocator`.
 - **Values and flow:** `save` keeps what the page shows (an order number) and later steps use it as `{name}`, kept as a
   variable in the script. A step can carry `times: N`, `optional: true` (never fails the run) or `if_text: "..."`
-  (only when that text is shown). `TestRunner(llm, replan=1)` lets the planner rewrite the remaining steps once after a
+  (only when that text is shown). `TestRunner(llm, replan=2)` (the default) lets the planner rewrite the remaining steps (up to twice) after a
   failed action (one more LLM call, with a summary of the page).
 - **Stricter checks:** a text check prefers an element that is exactly that text; "is not listed" waits until the page
   has stopped loading and is still absent half a second later; the right element is looked for over a wider list

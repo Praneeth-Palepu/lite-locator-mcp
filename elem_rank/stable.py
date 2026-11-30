@@ -54,10 +54,11 @@ STABLE_JS = """(e) => {
   }
   // 4. role + accessible name (aria-label or short own text)
   const name = norm(e.getAttribute('aria-label') || (tag === 'input' ? '' : e.innerText));
-  if (role && name && name.length <= 60) out.push({kind: 'role_name', role, text: name});
+  const counter = (s) => /^[\\d\\s.,()+-]+$/.test(s);     // a badge or count ("2"): it changes, so it names nothing
+  if (role && name && name.length <= 60 && !counter(name)) out.push({kind: 'role_name', role, text: name});
   // 5. its own text
   const t = norm(e.innerText);
-  if (t && t.length <= 60) out.push({kind: 'text', text: t});
+  if (t && t.length <= 60 && !counter(t)) out.push({kind: 'text', text: t});
   return JSON.stringify(out);
 }"""
 

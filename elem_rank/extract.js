@@ -136,6 +136,11 @@
       in_viewport: r.top < innerHeight && r.bottom > 0, css: cssPath(el),
     });
   };
+  // an open dialog is read first: on a page with thousands of links (an article) its few elements would otherwise fall
+  // beyond the cap, and a dialog is what the user is working in
+  qsa('[role=dialog],[role=alertdialog],dialog[open],[aria-modal="true"]').forEach(m => { if (!visible(m)) return;
+    m.querySelectorAll(INTERACTIVE).forEach(el => add(el, 'interactive'));
+    m.querySelectorAll(LABELLED).forEach(el => add(el, 'label')); });
   qsa(INTERACTIVE).forEach(el => add(el, 'interactive'));
   qsa(LABELLED).forEach(el => add(el, 'label'));
   // labelled text blocks: leaf-ish elements with their own short text

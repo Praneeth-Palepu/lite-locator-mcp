@@ -2,6 +2,44 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## 0.2.3 (2026-11-30)
+**What:** `TestRunner` recovers from wrong clicks and vague cases, so more cases end as a working script. Found by
+running a vague 10-step shopping case and a 7-step Wikipedia case with a local 4B model and with Gemini 3.5 Flash.
+Existing behaviour is unchanged for plans that never fail (the full existing suite passes).
+- False negatives: a click with no visible change is checked for quiet effects (text copied to the clipboard, a network
+  request, the element itself changing); an exact-name button is accepted once instead of trying a second element
+  (listed in `runner.unverified`); a plan step may say `"no_effect": true`.
+- False positives: a click that "changed something" is not a success when the change is not what the click is for (a
+  link to another page that only closed a dialog; a click where things only disappeared and the step is not about
+  closing or removing).
+- Backtracking (`backtrack=1`): the last 3 page-changing or effect-less clicks are checkpoints. When a later step
+  finds no element (or a check fails after a quiet click), the runner goes back, drops the wrong click from the script
+  and re-picks another element. One candidate: no LLM; several: one short question.
+- Fallbacks with reasoning only when needed: `replan` now defaults to 2, is capped at remaining steps + 3, continues
+  from the current page and drops steps already done. When an element is not on the page, menu buttons are scanned
+  (with a sample of what each opens) and the planner model says which to open and what the element will be called
+  ("German" -> "Deutsch"). `res.events` records every backtrack, replan and reach.
+- Vague cases: `base_url=` for cases that say "go to the shop" with no address (and a clear error without one);
+  `fill_form` for "fill in the address details"; expected values the test case never gave are not asserted (they are
+  asserted only when the page shows them now); "link" / "button" in a target no longer picks a checkbox or label;
+  the element's own name is matched, not its neighbours ("near: Sign in").
+- Script quality: typing no longer records flaky waits on suggestion counters; a count such as "2" is never a
+  locator name; a disabled button fails at once with the reason; clicks fail after `action_timeout` (10 s, was 30 s).
+- Reading and healing: an open dialog is read first (on a page with thousands of links its elements fell beyond the
+  extraction cap); after fields were typed, a "Sign in" / "Submit" click prefers that form's button over a link
+  elsewhere; a run that healed (a replan) is replayed once in a fresh browser context (`validate=True`) and only then
+  counts as passed; `res.healed` and a `// healed:` comment in the script show it when `validate=False`.
+- 40 new tests (`tests/test_runner_wrong.py`), pages in `tests/pages/`.
+- Real-site check (Gemini 3.5 Flash as planner, thinking on for plan / replan / menu reach, off for element choice):
+  a 7-step Wikipedia case (search, facts, follow a link, back, switch language) passes and its script runs in Playwright
+  Test; before this release 0 of 3 runs completed the last step. A vague 10-step shop case (cart, remove, login,
+  address, cash on delivery) now completes inside the library, but its exported script still timed out once in plain
+  Playwright Test on a disabled "Proceed" button (an address the site had prefilled in the session). Run
+  `--check-scripts` on scripts of long cases. About 14-25k tokens per case including thinking.
+- Known limits: results vary between runs (the LLM is not deterministic); closed shadow roots, unreachable
+  cross-origin frames and loops in the script are not covered.
+
+
 ## 0.2.2 (2026-11-30)
 **What:** `TestRunner` handles cases it could not before. Existing behaviour is unchanged unless a plan uses the new
 steps (checked by the full existing test suite).

@@ -145,7 +145,7 @@ def test_switch_to_a_missing_tab_fails_clearly(page, site):
 
 def _page(page, site, name, steps):
     first = {"step": f"Open {site}/{name}", "op": "open", "value": f"{site}/{name}"}
-    return TestRunner(FakeLLM([first] + steps), wait=3).run(page, "case")
+    return TestRunner(FakeLLM([first] + steps), wait=3).run(page, "case " + " ".join(str(s.get("value")) for s in steps))
 
 
 def test_element_inside_an_iframe(page, site):
@@ -272,7 +272,7 @@ def test_replan_repairs_a_wrong_step(page, site):
              {"step": "Verify Your order number is A1234", "op": "verify_text", "value": "Your order number is A1234"}]
     fixed = [{"step": "Click Place order", "op": "click", "target": "Place order button"},
              {"step": "Verify Your order number is A1234", "op": "verify_text", "value": "Your order number is A1234"}]
-    res, llm = _dyn(page, site, wrong, again=fixed, replan=1)
+    res, llm = _dyn(page, site, wrong, again=fixed, replan=1, validate=False)
     assert res.passed or all(x["ok"] for x in res.log[2:]), why(res)
     assert any("replanned" in x["info"] for x in res.log)
     assert res.usage["replan"]["calls"] == 1

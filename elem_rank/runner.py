@@ -27,6 +27,7 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
+from urllib.parse import urljoin
 
 from .frames import roots as frame_roots
 from .locate import _OPTS_JS, Locator, _match_option, act, to_locator
@@ -42,7 +43,9 @@ type_keys(target, value) = type with real key presses, for search-as-you-type, a
 hover(target) | scroll(target=element to bring into view, or value=down|up|top|bottom) |
 upload(target=the file field, value=file path) | drag(target=what to drag, value=where to drop it) |
 wait(value=seconds, or the text to wait for) | switch_tab(value=first|last|previous|text in the tab title or URL) |
-close_tab | verify_count(target=what is counted, value=number, "at least N" or "at most N")
+close_tab | verify_count(target=what is counted, value=number, "at least N" or "at most N") |
+fill_form(target=which form, optional; value=the details the test case gives, if any) = "fill in the address /
+details / the required fields" when the test case does not list each field
 "step" is the original sentence. target describes the element in plain words. "X is listed / shown" -> verify_text
 with X; "is not listed" / "no longer listed" -> verify_absent; an exact message in quotes -> verify_text with that
 message; "the field / badge / first item shows N" -> verify_value. A verify value is only the text expected on the page
@@ -65,7 +68,8 @@ Example (made-up values; take every real value from the test case, never from th
 A step may also carry "times": N (do it N times: "click Next 3 times"), "optional": true (only needed sometimes:
 "if a cookie banner appears, accept it") or "if_text": "text" (do it only when that text is shown). To use a value
 the page shows (an order number) in a later step, add save(target=where it is shown, value=variable name) and write
-{variable name} in the later step's value. "For each of the first 3 items" = write those steps out 3 times.
+{variable name} in the later step's value. A click whose effect is not visible on the page (copy a coupon code, track
+an event) carries "no_effect": true, so the runner does not take it for a wrong element. "For each of the first 3 items" = write those steps out 3 times.
 Answer with JSON only.
 
 Test case:
@@ -80,22 +84,50 @@ Steps already done: @DONE@
 Failed step: @STEP@ (reason: @WHY@)
 The page now:
 @PAGE@
+The browser is already on the page shown above, with the earlier steps done: continue from here. Do not open the site
+again and do not repeat steps already done.
+Write at most @MAX@ steps: only what is needed to finish the case. Do not explore.
 """
 CHOOSE = """Test step: {step}
 Candidate elements on the page:
 {cands}
 {note}Reply with only the number of the element this step acts on, or 0 if none fits."""
 
+BACK = """Test step that found no element: {step}
+The page now: {page}
+The run got here through these clicks, each of which changed the page:
+{clicks}
+One of them was probably the wrong element: it took the run to a page that does not have what the step needs, or it
+showed no effect and the right element was another one.
+Reply with only the number of the click to redo with another element, or 0 if the page is right and the element is just
+not there.
+"""
+
+FORM = """A test fills in a form. Test case:
+@CASE@
+Step: @STEP@
+Details the step gives: @GIVEN@
+Empty fields on the page (label | type | options):
+@FIELDS@
+Give realistic test values for the fields (use any value the test case or the step gives for a field). Names, street,
+city, a valid-looking postcode and a phone number as needed; options must be one of those listed.
+Answer with JSON only: {"<label exactly as listed>": "<value>"}"""
+
 REACH = """Test step: {step}
 The element this step needs is not on the page yet: it is probably inside a dialog or menu that must be opened first,
-or on another page (e.g. a product page). Elements on the page now:
+or on another page (e.g. a product page). The element may carry another name than the step uses (a language such as
+German is listed as Deutsch, a cart may be a bag icon). Elements on the page now:
 {cands}
-Reply with only the number of the ONE element to click first to get there, or 0 if none of them leads there."""
+Elements marked [opens: ...] open a menu or panel that holds the words shown.
+Answer in exactly two lines. Line 1: only the number of the ONE element to click first to get there, or 0 if none of
+them leads there. Line 2: the name the element this step needs will probably have once it is visible (as the page
+writes it: Deutsch for German, a bag icon's label for the cart), or - when it is the step's own wording."""
 
 # names that must be on a candidate: capitalised words, and model numbers such as XJ-200 (a letter and a digit; not "2nd")
 NAMES = r"\b(?:[A-Z][\w-]*|(?!\d+(?:st|nd|rd|th)\b)(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]+)"
 ANY = re.compile(r"\b(?:any|some|a random|whichever)\b(?! of the following)", re.I)
 
+NOT_CLICKABLE = {"label", "checkbox", "radio", "switch", "textbox", "searchbox", "combobox", "spinbutton", "slider"}
 FIT = {"type": {"textbox", "searchbox", "spinbutton", "combobox"}, "select": {"combobox", "listbox"},
        "check": {"checkbox", "radio", "switch"}, "uncheck": {"checkbox", "switch"}}
 FIT["type_keys"] = FIT["type"]
@@ -121,6 +153,17 @@ MARKS_JS = """() => { const out = {}, seen = new Set(), ATTRS = ['data-test', 'd
 TITLE_JS = """e => { const x = e.querySelector('h1,h2,h3,h4,h5,h6');
   const lab = (e.labels && e.labels[0]) ? e.labels[0].innerText : '';
   return (x ? x.innerText : (lab || e.getAttribute('aria-label') || e.innerText || '')).trim() }"""
+
+
+def _own(doc):
+    """The element's own description, without the words of its surroundings ("near: Sign in"): a cart badge that sits
+    next to the Sign in link is not the Sign in link."""
+    return re.split(r" \| (?:near|section|in|card): ", doc)[0].lower()
+
+
+def _name(doc):
+    """An element's own name from its description: "[link] Add to cart | id=x | near: ..." -> "add to cart"."""
+    return re.sub(r"^\[\w+\]\s*", "", _own(doc)).split(" | ")[0].strip()
 
 
 def _q(s):
@@ -156,21 +199,29 @@ class Result:
     lines: list
     usage: dict = field(default_factory=dict)
     popups: list = field(default_factory=list)      # browser dialog messages seen during the run
+    events: list = field(default_factory=list)      # how the run recovered: backtracks, replans (what, and why)
+
+    @property
+    def healed(self):
+        """The steps that failed and were repaired by a replan: the script follows the repaired path, so read it once."""
+        return [x["step"] for x in self.log if x.get("healed")]
 
     @property
     def passed(self):
-        return bool(self.log) and all(x["ok"] for x in self.log)
+        return bool(self.log) and all(x["ok"] or x.get("healed") for x in self.log)
 
     def spec(self, title="test"):
         """The Playwright test (JavaScript) for this run. A failed run gives a test marked fixme, with the failing
         step as a comment, so an incomplete script never passes by accident."""
-        lines = self.lines
+        lines = list(self.lines)
+        if self.healed and self.passed:
+            lines.insert(0, f"// healed: replanned after failing at {self.healed[0]!r}; review that the repaired path is what the case means")
         if self.popups or any("dialogs" in x for x in lines):     # popups: accept them, keep their text
             lines = ["const dialogs = [];", "page.on('dialog', d => { dialogs.push(d.message()); d.accept(); });"] + lines
         body = "\n".join("  " + x for x in lines)
         fn = "test"
         if not self.passed:
-            bad = next((x for x in self.log if not x["ok"]), None)
+            bad = next((x for x in self.log if not x["ok"] and not x.get("healed")), None)
             fn = "test.fixme"
             if bad:
                 info = bad["info"][:160].replace("\n", " ")
@@ -179,7 +230,7 @@ class Result:
                 f"{fn}({_q(title)}, async ({{ page }}) => {{\n{body}\n}});\n")
 
 
-EXTRA_OPS = {"scroll", "upload", "drag", "wait", "verify_count", "switch_tab", "close_tab", "save"}
+EXTRA_OPS = {"scroll", "upload", "drag", "wait", "verify_count", "switch_tab", "close_tab", "save", "fill_form"}
 VAR = re.compile(r"\{([A-Za-z_]\w*)\}")
 
 
@@ -193,15 +244,29 @@ class TestRunner:
     __test__ = False    # not a pytest test class
     wait_text = 15.0    # seconds a wait(text) step waits for the text
 
-    def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None, replan=0, settle=3.0):
+    def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None, replan=2, settle=3.0,
+                 backtrack=1, base_url=None, action_timeout=10.0, validate=True):
         """llm: a LangChain chat model (anything with .invoke returning a message) or a function prompt -> text.
         planner: a different model for the one planning call per test case (e.g. the same model in JSON mode).
         margin: how far (fused z-score units) the top match must lead the second to act without the LLM.
         strict: the LLM chooses every element (for re-running a failed case).
         settle: seconds to wait for a click's effect before reporting "no change" (raise it for slow servers).
-        replan: how many times per case the planner may rewrite the remaining steps after an action step fails
+        replan: (default 2) how many times per case the planner may rewrite the remaining steps after an action step fails
+        validate: when a run needed healing (a replan), replay the repaired plan once in a fresh browser context. The
+            first run leaves state behind that the script does not repeat (a field filled in a discarded try), so only a
+            replay proves the script. It is the result when it passes; when it fails the replay's failure is reported.
+        action_timeout: seconds a click or fill may wait for its element before it fails (Playwright's own default is
+            30): a wrong element then fails fast and the healing starts early.
+        base_url: the address of the site under test, for test cases that say "go to the shop" without one: the first
+            step opens it, and relative addresses are resolved against it.
+        backtrack: how many times per case a step that finds no element may send the run back to an earlier click that
+            changed the page (one of the last 3), to take another element there. One candidate: no LLM question; several:
+            one short question to say which click.
         (one extra LLM call each, with the page's summary); 0 = never."""
-        self.replan, self.settle = replan, settle
+        self.replan, self.settle, self.backtrack, self.base_url = replan, settle, backtrack, base_url
+        self.action_timeout, self.validate, self._validating = action_timeout, validate, False
+        self._last_nav, self._avoid_for, self._avoid, self.unverified = None, {}, [], []
+        self._case, self.events, self.assumed, self._form_on = "", [], [], False
         self.llm, self.loc, self.margin, self.strict, self.wait = llm, locator or Locator(), margin, strict, wait
         self.planner, self.usage, self.last_change, self.dialogs = planner or llm, {}, "", []
         self._switch = None     # the tab the run moves to after the current step
@@ -209,7 +274,7 @@ class TestRunner:
 
     # ---------- LLM ----------
     def ask(self, prompt, kind):
-        llm = self.planner if kind in ("plan", "replan") else self.llm
+        llm = self.planner if kind in ("plan", "replan", "reach") else self.llm     # the thinking model, used rarely
         if hasattr(llm, "invoke"):
             m = llm.invoke(prompt)
             text, meta = getattr(m, "content", str(m)), getattr(m, "usage_metadata", None) or {}
@@ -222,7 +287,8 @@ class TestRunner:
         return text
 
     def plan(self, case):
-        return self._steps_from(self.ask(PLAN + case, "plan"), case)
+        base = f"(The site under test is {self.base_url}.)\n" if self.base_url else ""
+        return self._steps_from(self.ask(PLAN + base + case, "plan"), case)
 
     def _steps_from(self, text, case, numbered=True):
         """Parse a planner reply and repair it with the test case's own text (shared by plan and replan)."""
@@ -255,7 +321,10 @@ class TestRunner:
             text = s.get("step", "")
             src = text if text and text in case else case    # the model's own wording: check values against the case
             if s.get("op") == "open" and not re.search(r"https?://", str(s.get("value") or "") + text):
-                s["op"], s["target"] = "click", s.get("target") or s.get("value") or text     # "open the cart"
+                if self.base_url and s is steps[0]:         # "go to the shop": the site the runner was given
+                    s["value"] = self.base_url
+                else:
+                    s["op"], s["target"] = "click", s.get("target") or s.get("value") or text     # "open the cart"
             if (s.get("op") or "").startswith("verify") and not s.get("value") \
                     and s.get("op") not in ("verify_url", "verify_count"):
                 quoted = re.search(r"[\"“](.+?)[\"”]", text)    # the model left the value out: take it from the step
@@ -264,6 +333,9 @@ class TestRunner:
             if s.get("op") == "verify_text" and ORDINAL.search(text):     # "the first product is X": position matters
                 s["op"], s["target"] = "verify_value", s.get("target") or text
             url = re.search(r"https?://[^\s\"'|()<>]+", text) or re.search(r"https?://[^\s\"'|()<>]+", case)
+            if (s.get("op") in ("verify_value", "verify_text") and isinstance(v, str) and re.search(r"[\d$]", v)
+                    and not VAR.search(v) and re.sub(r"\s+", "", v).lower() not in re.sub(r"\s+", "", case).lower()):
+                s["invented"] = True        # a number or price the test case never gave: a guess, not an expectation
             if s.get("op") == "open" and url:
                 s["value"] = url[0].rstrip(".,")
             elif isinstance(v, str) and v and s.get("op") != "save" and not set(VAR.findall(v)) & saved:
@@ -326,15 +398,38 @@ class TestRunner:
         """The element for a step: the library's top match when confident, else the LLM's choice from the shortlist.
         When nothing fits (or the LLM says none of them), it looks once more over a wider shortlist: the right
         element is sometimes just outside the first few."""
+        if self._avoid:     # backtracking: the first choice led to the wrong page, so choose among the others
+            exclude = list(exclude) + self._avoid
+            note = note or "The first choice for this step led to the wrong page; choose another element.\n"
         hits = [h for h in self.loc.find(page, s.get("query") or s["step"], max=25 if wide else 8)
                 if h["locator"] not in exclude]
+        if op == "click" and re.search(r"\b(?:link|button)\b", s.get("target") or "", re.I):
+            keep = [h for h in hits if h["role"] not in NOT_CLICKABLE]     # "product link" is not a filter checkbox
+            hits = keep or hits
+            if re.search(r"\bbutton\b", s.get("target") or "", re.I):
+                # "Languages button" is not the article link "programming languages": a link answers to "button" only
+                # when its own name is the target's name
+                core = re.sub(r"\b(?:the|button)\b", "", (s.get("target") or "").lower()).split()
+                hits = [h for h in hits if h["role"] != "link" or _name(h["doc"]).split() == core]
+                if not hits:
+                    return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
+        if op == "click" and self._form_on and not note and hits:
+            # fields were just filled in a form: "Sign in" / "Submit" then means that form's button, not a link elsewhere
+            inside = [h for h in hits if self._in_form(page, h)]
+            if not self._in_form(page, hits[0]):    # the shortlist may not hold the form's own button: look for it
+                seen = {h["locator"] for h in hits}
+                inside += [h for h in self.loc.find(page, "submit button login sign in continue next", max=10)
+                           if h["locator"] not in seen and h["role"] == "button" and self._in_form(page, h)]
+            if inside and not self._in_form(page, hits[0]) and any(h["role"] == "button" for h in inside):
+                hits = inside + [h for h in hits if h not in inside]
+                note = "The fields just filled are in a form; a step like this usually submits that form.\n"
         if op in FIT:   # typing needs a text box, check a checkbox …: only elements that can take the action
             hits = [h for h in hits if h["role"] in FIT[op]]
         if not hits:
             return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
         # a named thing to act on ("Claw Hammer", "XJ-200"); for checks the name is the expected value, not the element
         names = re.findall(NAMES, s.get("target") or "") if op in ACTION else []
-        if names and not note and not any(all(n.lower() in h["doc"].lower() for n in names) for h in hits):
+        if names and not note and not any(all(n.lower() in _own(h["doc"]) for n in names) for h in hits):
             # it is not on the page (yet): wait / open something first, don't guess
             return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
         if not self.strict and not note:
@@ -343,7 +438,7 @@ class TestRunner:
                 return exact, "library"
             sc = [h["score"] for h in hits]
             fits = op not in FIT or hits[0]["role"] in FIT[op]
-            if names and not all(n.lower() in hits[0]["doc"].lower() for n in names):
+            if names and not all(n.lower() in _own(hits[0]["doc"]) for n in names):
                 fits = False    # the top match is not the thing the step names ("Hammer" filter for "Claw Hammer")
             if fits and hits[0]["matches"] == 1 and (len(sc) == 1 or sc[0] - sc[1] >= self.margin):
                 return hits[0], "library"
@@ -410,6 +505,10 @@ class TestRunner:
     def _step(self, page, s, lines):
         op, v = s.get("op"), s.get("value")
         if op == "open":
+            if self.base_url:
+                v = urljoin(self.base_url, str(v or ""))
+            if not re.match(r"https?://", str(v or "")):
+                return False, "no address to open: write the site's URL in the test case or pass base_url=...", "-"
             page.goto(v, wait_until="domcontentloaded")
             self._settle(page)
             lines.append(f"await page.goto({_q(v)});")
@@ -422,6 +521,17 @@ class TestRunner:
             if op == "back":
                 lines.append(f"await expect(page).toHaveTitle({_q(page.title())});")
             return True, op, "-"
+        if s.get("invented") and op in ("verify_text", "verify_value"):
+            if self._where(page, str(v)) is not None:
+                # the test case gave no value, the planner knew one, and the page shows it right now: assert it, and say so
+                lines.append(f"// the test case gives no expected value; {str(v)!r} was read from the page when this was generated")
+                self.assumed.append(s.get("step"))
+            else:
+                lines.append(f"// not checked: {s.get('step')} (the test case gives no expected value)")
+                self.unverified.append(s.get("step"))
+                return True, f"not checked: {v!r} is not in the test case, the plan guessed it", "-"
+        if op in ACTION and page.url == "about:blank" and page.locator("body *").count() == 0:
+            return False, "the page is blank: the test case has no URL for the site; pass base_url=...", "-"
         if op in ("verify_text", "verify_absent", "verify_url") and not v:
             return False, "the plan has no expected value for this check", "-"
         if op == "verify_text":
@@ -491,6 +601,11 @@ class TestRunner:
             if not self._reach(page, s, lines):
                 break
             hit, who = self.pick(page, s, op)
+            for _ in range(3):      # the opened menu fills in a moment later (a list loaded by script)
+                if hit:
+                    break
+                page.wait_for_timeout(800)
+                hit, who = self.pick(page, s, op)
         tried = []
         while hit:
             js, lv = self.code_loc(page, hit, s["step"])
@@ -506,14 +621,56 @@ class TestRunner:
                 kw = _match_option(opts, v)
                 if opts and v not in [o[0] for o in opts] and kw == {"label": v}:     # fail now, not after 30 s
                     return False, f"no option {v!r} (options: {[o[0] for o in opts][:12]})", who
+            if action in ("click", "check", "uncheck", "fill", "keys") and not self._until(
+                    lambda: self._enabled(lv), self.wait):
+                return False, (f"{hit['doc'][:60]} is disabled (a required field may be empty, or an earlier step is "
+                               "missing)"), who
             m0 = self._marks(page)
             tabs = list(page.context.pages)
-            # alerts / confirms are accepted, like a user would
-            res = act(page, lv, action, v, wait_max=self.settle, dialog="accept")
+            url0, n0 = page.url, len(lines)
+            fx = self._fx_start(page, lv) if action == "click" else None
+            href = None
+            if action == "click":
+                try:
+                    href = lv.evaluate("e => e.tagName === 'A' ? e.getAttribute('href') : null")
+                except Exception:
+                    href = None
+            reqs = []
+            on_req = lambda r: reqs.append(r.url) if r.resource_type in ("xhr", "fetch", "document") else None  # noqa: E731
+            page.on("request", on_req)
+            try:    # alerts / confirms are accepted, like a user would
+                res = act(page, lv, action, v, wait_max=self.settle, dialog="accept")
+            except Exception as e:
+                if "context was destroyed" not in str(e) and "navigation" not in str(e).lower():
+                    raise
+                self._settle(page)      # the click went through and the page moved on while act() was looking
+                res = f"Navigated to a new page. Page: {page.title()} {page.url}"
+            finally:
+                page.remove_listener("request", on_req)
             self.last_change = res
+            self._form_on = self._mark_form(lv) if action in ("fill", "keys") else False
             self.dialogs += [m[2] for m in re.finditer(r"A browser dialog appeared: (['\"])(.*?)\1 \(it was", res)]
             changed = "No change detected" not in res or "dialog appeared" in res or "new tab opened" in res
+            quiet_ok = False
+            suspect = False
+            if action == "click" and changed:
+                why_not = self._suspect(page, s, res, url0, href)
+                if why_not:     # something changed, but not what this click is for: not proof that it worked
+                    res, changed, suspect = f"{why_not}\n{res}", False, True
+            if action == "click" and not changed:
+                # the page tree did not change, but the click may still have done its job (copy, tracking, a toggle)
+                weak = self._fx_end(page, lv, fx, reqs)
+                if weak:
+                    res, changed, quiet_ok = "Effect without a visible change: " + "; ".join(weak), True, True
+                elif not tried and not suspect and self._solid(hit, who, s):
+                    # the right element, by name: not a reason to click another one as well
+                    res, changed, quiet_ok = "No visible effect (accepted: the element matches the step by name)", True, True
+                    self.unverified.append(s.get("step"))
             if action != "click" or changed or tried:
+                if action == "click" and page.url != url0 and "new tab opened" not in res:
+                    self._last_nav = dict(url=url0, lines=n0, locator=hit["locator"])
+                elif quiet_ok:      # accepted without proof: if a later step fails, it may be the one to redo
+                    self._last_nav = dict(url=url0, lines=n0, locator=hit["locator"], quiet=True)
                 code = f"await {js}{CODE[action].format(v=_q(v))};"
                 if action == "select":      # by label, value or position: whichever matched
                     k, val = next(iter(kw.items()))
@@ -521,12 +678,136 @@ class TestRunner:
                 elif action == "keys":      # clear the field, then press the keys
                     code = f"await {js}.fill(''); " + code
                 if not self._record_with_tab(page, tabs, code, lines):
-                    self._sync(page, res, m0, lines)
+                    self._sync(page, res, m0, lines, typing=action in ("fill", "keys"))
                 return True, res[:300], who
             tried.append(hit["locator"])     # clicked, nothing changed: let the LLM look at the shortlist again
             hit, who = self.pick(page, s, op, exclude=tried,
                                  note=f"Clicking {hit['doc']} changed nothing on the page.\n")
         return False, "no matching element", who
+
+    # ---------- did a click without a visible change still act? ----------
+    FX_JS = """() => { const w = window; if (!w.__fx) { w.__fx = { copy: 0 };
+      try { const c = navigator.clipboard, o = c.writeText.bind(c);
+            c.writeText = (t) => { w.__fx.copy++; return o(t).catch(() => {}); }; } catch (e) {}
+      try { const x = document.execCommand.bind(document);
+            document.execCommand = (n, ...a) => { if (String(n).toLowerCase() === 'copy') w.__fx.copy++; return x(n, ...a); }; } catch (e) {}
+      document.addEventListener('copy', () => { w.__fx.copy++; }, true); }
+      return w.__fx.copy; }"""
+    STATE_JS = """e => [e.outerHTML.slice(0, 1500), e.checked, e.disabled, e.open, e.value, e.scrollTop].join('|')"""
+
+    CLOSERS = re.compile(r"\b(close|cancel|dismiss|remove|delete|hide|clear|collapse|done|ok|save|apply|confirm|submit|"
+                         r"accept|yes|continue|select|choose|pick|reset|empty|uncheck|deselect|sign out|log ?out)\b", re.I)
+
+    def _suspect(self, page, s, res, url0, href):
+        """A click 'changed something', but not what that click is for. Two cases: a link to another page that did
+        not go there (it only closed a dialog or moved the page about), and a click whose only effect is that things
+        disappeared, when the step is not about closing or removing anything."""
+        if "dialog appeared" in res or "new tab opened" in res:
+            return ""
+        moved = res.startswith("Navigated") or "\nNavigated to a new page" in res or page.url != url0
+        if moved:
+            return ""
+        if href and not href.startswith(("#", "javascript:", "mailto:", "tel:")):
+            if urljoin(url0, href).split("#")[0] != url0.split("#")[0]:
+                return "The link goes to another page, but the page did not change."
+        rows = [x[:1] for x in res.splitlines() if x[:2] in ("+ ", "- ", "~ ")]
+        if rows and "+" not in rows and "~" not in rows and not self.CLOSERS.search(s.get("step") or ""):
+            return "Things only disappeared; the step is not about closing or removing."
+        return ""
+
+    @staticmethod
+    def _mark_form(lv):
+        """Mark the form around the field just typed into (data-er-form), so a later click can prefer its button."""
+        try:
+            return bool(lv.evaluate("""e => { document.querySelectorAll('[data-er-form]').forEach(x => x.removeAttribute('data-er-form'));
+                const f = e.closest('form, [role=form], fieldset'); if (!f) return false;
+                f.setAttribute('data-er-form', '1'); return true }"""))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _in_form(page, hit):
+        try:
+            return bool(to_locator(page, hit).evaluate("e => !!e.closest('[data-er-form]')"))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _enabled(lv):
+        """False only when the page says the element is disabled; anything else (not unique, not there yet) is left
+        to the action itself, which reports it better."""
+        try:
+            return lv.is_enabled(timeout=1000)
+        except Exception:
+            return True
+
+    def _fx_start(self, page, lv):
+        try:
+            return page.evaluate(self.FX_JS), lv.evaluate(self.STATE_JS)
+        except Exception:
+            return None
+
+    def _fx_end(self, page, lv, fx, reqs):
+        """Quiet signals a click leaves: text copied to the clipboard, a network call, the element itself changing
+        (a class, aria-pressed, its label)."""
+        if not fx:
+            return []
+        out = []
+        try:
+            if page.evaluate("() => window.__fx ? window.__fx.copy : 0") > fx[0]:
+                out.append("text copied to the clipboard")
+        except Exception:  # noqa: S110 - page navigated meanwhile
+            pass
+        if reqs:
+            out.append(f"{len(reqs)} network request(s) sent")
+        try:
+            if lv.evaluate(self.STATE_JS) != fx[1]:
+                out.append("the element itself changed")
+        except Exception:  # noqa: S110 - element gone: the page changed
+            pass
+        return out
+
+    @staticmethod
+    def _solid(hit, who, s):
+        """The pick is hardly a wrong guess: an interactive element whose name carries the step's own target words (or
+        the library was sure and the step names nothing), or the plan itself says the click has no visible effect."""
+        if s.get("no_effect"):
+            return True
+        if hit["role"] not in ("button", "link", "tab", "menuitem", "checkbox", "radio", "switch", "option"):
+            return False        # a paragraph or heading "clicked" with no effect is a wrong pick, not a quiet button
+        words = [w for w in re.findall(r"\w+", (s.get("target") or "").lower()) if w not in ("button", "link", "the")]
+        return all(w in _own(hit["doc"]) for w in words) if words else who == "library"
+
+    BACK_DEPTH = 3      # how many of the latest page-changing clicks backtracking may consider
+
+    def _culprit(self, page, s, navs):
+        """Which of the latest page-changing (or effect-less) clicks took the run to a page without the failed step's element. One
+        candidate: no question needed. Several: one short LLM call (it sees the clicks and where each led)."""
+        if not navs:
+            return None
+        if len(navs) == 1 and not navs[0].get("quiet"):
+            return navs[0]
+        try:
+            title = page.title()
+        except Exception:
+            title = ""
+        lst = "\n".join(f"{k}. {n['step']} ({'no visible effect' if n.get('quiet') else 'went from ' + n['url'] + ' to ' + n['to']})" for k, n in enumerate(navs, 1))
+        txt = self.ask(BACK.format(step=s["step"], page=f"{title} {page.url}", clicks=lst), "choose")
+        m = re.search(r"\d+", txt)
+        k = int(m[0]) if m else 0
+        return navs[k - 1] if 0 < k <= len(navs) else None
+
+    def _undo(self, page, url):
+        """Go back until the page is `url` again (a few steps at most)."""
+        for _ in range(self.BACK_DEPTH + 2):
+            if page.url == url:
+                return True
+            try:
+                page.go_back(wait_until="domcontentloaded")
+                self._settle(page)
+            except Exception:
+                return False
+        return page.url == url
 
     # ---------- operations beyond click / type / verify ----------
     def _op_scroll(self, page, s, v, lines):
@@ -754,6 +1035,61 @@ class TestRunner:
         lines.append(f"{kw}{name} = (await {js}.{'inputValue' if is_input else 'innerText'}()).trim();")
         return True, f"saved {name} = {text[:80]!r}", who
 
+    FIELDS_JS = """() => {
+      const vis = e => { const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+        return r.width > 0 && r.height > 0 && c.visibility !== 'hidden' && c.display !== 'none' };
+      const out = [];
+      for (const e of document.querySelectorAll('input, textarea, select')) {
+        const ty = (e.type || '').toLowerCase();
+        if (['hidden', 'submit', 'button', 'checkbox', 'radio', 'file', 'password', 'image', 'reset'].includes(ty)) continue;
+        if (!vis(e) || e.disabled || e.readOnly || (e.value || '').trim() !== '' && e.tagName !== 'SELECT') continue;
+        let own = '';      // the label's own words: not the options of a <select> it wraps
+        if (e.labels && e.labels[0]) { const c = e.labels[0].cloneNode(true);
+          c.querySelectorAll('select, option, input, textarea').forEach(x => x.remove()); own = c.textContent; }
+        const lab = own || e.getAttribute('aria-label')
+          || e.placeholder || e.name || e.id || '';
+        const sel = e.tagName === 'SELECT';
+        if (sel && e.selectedIndex > 0) continue;
+        out.push({ label: lab.replace(/\\s+/g, ' ').replace(/\\*/g, '').trim(), type: sel ? 'select' : ty || e.tagName.toLowerCase(),
+          required: e.required || e.getAttribute('aria-required') === 'true' || /\\*/.test(lab),
+          options: sel ? [...e.options].slice(0, 40).map(o => o.text.trim()).filter(x => x) : [] });
+      }
+      return out }"""
+
+    def _op_fill_form(self, page, s, v, lines):
+        """fill_form: "fill in the address details" without a list of fields. Reads the empty fields on the page, asks the
+        LLM once for realistic values (the test case's own where it gives them), then types / selects each one like any
+        other step, so the script has a stable locator for each."""
+        fields = [f for f in page.evaluate(self.FIELDS_JS) if f["label"]]
+        need = [f for f in fields if f["required"]] or fields
+        if not need:
+            return True, "no empty fields to fill", "-"
+        seen, lst = set(), []
+        for f in need[:25]:
+            if f["label"] not in seen:
+                seen.add(f["label"])
+                opts = ", ".join(f["options"][:12]) if f["options"] else ""
+                lst.append(f"{f['label']} | {f['type']} | {opts}")
+        txt = self.ask(FORM.replace("@CASE@", self._case[:1500]).replace("@STEP@", str(s.get("step")))
+                       .replace("@GIVEN@", str(v or "none")).replace("@FIELDS@", "\n".join(lst)), "choose")
+        try:
+            vals = json.JSONDecoder().raw_decode(txt[txt.index("{"):])[0]
+        except ValueError:
+            return False, "the LLM gave no values for the form", "-"
+        done = 0
+        for f in need[:25]:
+            val = vals.get(f["label"])
+            if val in (None, ""):
+                continue
+            kind = "select" if f["type"] == "select" else "type"
+            one = {"step": f"{'Select' if kind == 'select' else 'Type'} {val} in the {f['label']} field", "op": kind,
+                   "target": f"{f['label']} field", "value": str(val), "query": f"{f['label']} field"}
+            ok, info, who = self._step(page, one, lines)
+            if not ok:
+                return False, f"could not fill {f['label']!r}: {info}", who
+            done += 1
+        return True, f"filled {done} field(s)", "llm"
+
     # ---------- conditions, repeats, replanning ----------
     def _exec(self, page, s, lines):
         """step() with the plan's extras: if_text (only when that text is shown) and optional (never fails the run)."""
@@ -799,10 +1135,16 @@ class TestRunner:
             page_text = f"{page.title()} {page.url}"
         done = "; ".join(x["step"] or "" for x in log if x["ok"])[:800] or "none"
         prompt = (REPLAN.replace("@CASE@", case).replace("@DONE@", done).replace("@STEP@", str(steps[k].get("step")))
-                  .replace("@WHY@", why[:300]).replace("@PAGE@", page_text))
-        new = self._steps_from(self.ask(prompt, "replan"), case, numbered=False)
+                  .replace("@WHY@", why[:400]).replace("@PAGE@", page_text)
+                  .replace("@MAX@", str(max(1, len(steps) - k) + 3)))
+        new = self._steps_from(self.ask(prompt, "replan"), case, numbered=False)[: max(1, len(steps) - k) + 3]
         for x in new:       # steps the case's numbering can not map: keep their own wording
             x.setdefault("step", " ".join(str(y) for y in (x.get("op"), x.get("target"), x.get("value")) if y))
+        key = lambda x: (x.get("op"), str(x.get("target")).lower(), str(x.get("value")).lower())     # noqa: E731
+        done_keys = {key(x) for x in steps[:k]} - {key(steps[k])}
+        # a rewrite that starts again from the top (open the site, add the hammer again) would repeat what is done
+        while new and (new[0].get("op") == "open" or key(new[0]) in done_keys):
+            new.pop(0)
         return new
 
     def _custom_select(self, page, lv, js, v, lines):
@@ -827,31 +1169,104 @@ class TestRunner:
     def _has_fit(self, page, s, op):
         return any(h["role"] in FIT[op] for h in self.loc.find(page, s.get("query") or s["step"], max=8))
 
+    OPENERS_JS = """() => {
+      const vis = e => { const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+        return r.width > 0 && r.height > 0 && c.visibility !== 'hidden' };
+      const out = [];
+      for (const e of document.querySelectorAll('[aria-haspopup]:not([aria-haspopup=false]), [aria-expanded=false], summary, [aria-controls]')) {
+        if (!vis(e) || e.disabled) continue;
+        const own = (e.innerText || e.getAttribute('aria-label') || e.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();
+        let box = e.getAttribute('aria-controls') && document.getElementById(e.getAttribute('aria-controls'));
+        if (!box || vis(box)) box = e.nextElementSibling && !vis(e.nextElementSibling) ? e.nextElementSibling : e.parentElement;
+        const inner = (box ? box.textContent : '').replace(/\\s+/g, ' ').trim();
+        if (!own || inner.length < 4 || inner === own) continue;
+        out.push({ text: own.slice(0, 60), opens: inner.replace(own, '').trim().slice(0, 260),
+          role: e.getAttribute('role') || (e.tagName === 'BUTTON' || e.tagName === 'SUMMARY' ? 'button' : '') });
+        if (out.length >= 14) break; }
+      return out }"""
+
+    def _openers(self, page):
+        """Buttons and summaries that open a menu or panel: [(text, sample of what is inside, JS locator, live Locator)].
+        Found in the page directly (the find() index does not hold every hidden-looking toggle), by role and name."""
+        try:
+            found = page.evaluate(self.OPENERS_JS)
+        except Exception:
+            return []
+        out = []
+        for o in found:
+            name = o["text"]
+            for role in ([o["role"]] if o.get("role") else []) + ["button", "link"]:
+                if re.search(r"\d", name):      # "73 languages": the number changes, the words do not
+                    pat = re.sub(r"\\\d+|\d+", r"\\d+", re.escape(name)).replace("\\ ", " ")
+                    lv = page.get_by_role(role, name=re.compile("^" + pat + "$"))
+                    code = f"page.getByRole({_q(role)}, {{ name: /^{pat}$/ }})"
+                else:
+                    lv = page.get_by_role(role, name=name, exact=True)
+                    code = f"page.getByRole({_q(role)}, {{ name: {_q(name)}, exact: true }})"
+                try:
+                    if lv.count() == 1:
+                        out.append((name, o["opens"], code, lv))
+                        break
+                except Exception:  # noqa: S112 - page changing
+                    continue
+            else:
+                lv, code = page.get_by_text(name, exact=True).filter(visible=True), \
+                    f"page.getByText({_q(name)}, {{ exact: true }}).filter({{ visible: true }})"
+                try:
+                    if lv.count() == 1:
+                        out.append((name, o["opens"], code, lv))
+                except Exception:  # noqa: S110 - page changing
+                    pass
+        return out
+
     def _reach(self, page, s, lines):
         """Written test cases skip obvious steps ("Login with user X" never says "open the login dialog"). Ask the LLM
         which one element to click to get to the step's element, click it and record it. True if something opened."""
         hits = self.loc.find(page, s.get("query") or s["step"], max=10)
-        if not hits:
+        # what the step needs may sit behind a collapsed menu whose button shares no word with the step
+        # ("German language link" -> the "12 languages" button): offer the page's openers as well
+        items = [(h["doc"][:140], "", None) for h in hits]
+        done = s.setdefault("_reached", [])         # an opener already clicked for this step would only close again
+        for name, opens, code, lv in self._openers(page):
+            if code not in done:
+                items.append((f"[opener] {name} [opens: {opens}]", "", (code, lv)))
+        if not items:
             return False
-        cands = "\n".join(f"{i}. {h['doc']}" for i, h in enumerate(hits, 1))
-        txt = self.ask(REACH.format(step=s["step"], cands=cands), "choose")
-        m = re.search(r"\d+", txt)
+        cands = "\n".join(f"{i}. {d}" for i, (d, _, _) in enumerate(items, 1))
+        txt = self.ask(REACH.format(step=s["step"], cands=cands), "reach")
+        rows = [x.strip() for x in txt.strip().splitlines() if x.strip()]
+        if txt.lstrip()[:1] in "[{":      # the planner model answers in JSON mode: [15, "Deutsch"] or {"number": 15, ...}
+            try:
+                got = json.JSONDecoder().raw_decode(txt.lstrip())[0]
+                rows = [str(x) for x in (got.values() if isinstance(got, dict) else got)]
+            except ValueError:
+                pass
+        alias = re.sub(r"^(?:name|alias)\s*[:=-]\s*", "", rows[1], flags=re.I).strip("\"'` .*") if len(rows) > 1 else ""
+        if not re.fullmatch(r"[^\W\d_][\w .'’-]{0,39}", alias):      # a name, not a number or a stray list
+            alias = ""
+        m = re.search(r"\d+", rows[0] if rows else "")
         k = int(m[0]) if m else 0
-        if not 0 < k <= len(hits):
+        if not 0 < k <= len(items):
             return False
-        js, lv = self.code_loc(page, hits[k - 1], s["step"])
+        pre = items[k - 1][2]
+        js, lv = pre if pre else self.code_loc(page, hits[k - 1], s["step"])
+        done.append(js)
         m0 = self._marks(page)
         tabs = list(page.context.pages)
         res = act(page, lv, "click", wait_max=self.settle, dialog="accept")
         if "No change detected" in res and "dialog appeared" not in res:
             return False
+        if alias and alias != "-" and len(alias) <= 40 and alias.lower() not in s["step"].lower():
+            # the element is named differently from the step (German -> Deutsch): look for that name from now on
+            s["target"] = s["query"] = alias
+            self.events.append(f"reach: {s['step']!r} is probably listed as {alias!r}")
         self.last_change = res
         self.dialogs += [m[2] for m in re.finditer(r"A browser dialog appeared: (['\"])(.*?)\1 \(it was", res)]
         if not self._record_with_tab(page, tabs, f"await {js}.click();", lines):
             self._sync(page, res, m0, lines)
         return True
 
-    def _sync(self, page, res, m0, lines):
+    def _sync(self, page, res, m0, lines, typing=False):
         """Make the script wait for what the action changed, so it never races ahead of the app. The wait is, in order
         of preference: the new page (title, else URL), an element with a test id or a stable id whose text changed
         (a badge 1 -> 2), or a message the page showed (alert, status) that is still on the page."""
@@ -865,6 +1280,8 @@ class TestRunner:
                 path = re.sub(r"[?#].*$", "", page.url)
                 if path and not VOLATILE.search(path):
                     lines.append(f"await expect(page).toHaveURL(new RegExp({_q(re.escape(path))}));")
+        elif typing:        # typing shows suggestions and counters that change by themselves: nothing stable to wait on
+            return
         elif "No change detected" not in res:
             m1 = self._marks(page)
             clock = re.compile(r"\d{1,2}:\d{2}|\b(?:ago|seconds?|minutes?)\b", re.I)    # ids of timers change by themselves
@@ -918,16 +1335,49 @@ class TestRunner:
         return False, "mismatch", who
 
     def run(self, page, case, steps=None):
-        """Run a manual test case (plain text) on a sync Playwright page. steps: an existing plan to reuse."""
+        """Run a manual test case (plain text) on a sync Playwright page. steps: an existing plan to reuse. A run that
+        had to heal itself is replayed once in a fresh browser context (validate=True) before it counts as passed."""
+        res = self._run_once(page, case, steps)
+        browser = getattr(page.context, "browser", None)
+        if not (self.validate and not self._validating and res.passed and res.healed and browser):
+            return res
+        first_usage, events = dict(res.usage), list(res.events)
+        final = [dict(x) for x in res.steps if not x.get("_healed")]
+        ctx = browser.new_context()
+        self._validating = True
+        try:
+            again = self._run_once(ctx.new_page(), case, final)
+        finally:
+            self._validating = False
+            ctx.close()
+        for k, u in first_usage.items():        # both runs' LLM calls count
+            v = again.usage.setdefault(k, {"calls": 0, "input_tokens": 0, "output_tokens": 0})
+            for f in ("calls", "input_tokens", "output_tokens"):
+                v[f] += u.get(f, 0)
+        again.events = events + [("validated: the repaired plan ran clean in a fresh browser context" if again.passed
+                                  else "replay in a fresh browser context failed: the first run left state behind")] \
+            + again.events
+        self.usage = again.usage
+        return again
+
+    def _run_once(self, page, case, steps=None):
         self.usage, self.last_change, self.dialogs = {}, "", []
-        self.vars, self._declared = {}, set()
+        self.vars, self._declared, self._case = {}, set(), case
+        self.events, self.assumed = [], []
         steps = list(steps or self.plan(case))
+        try:
+            page.set_default_timeout(int(self.action_timeout * 1000))
+        except Exception:  # noqa: S110 - a page object without it: Playwright's default stays
+            pass
         self.vars_planned = {str(x.get("value")) for x in steps if x.get("op") == "save"}
         lines, log = [], []
         self._switch = None
-        replans, i = self.replan, 0
+        replans, bt, i = self.replan, self.backtrack, 0
+        self._last_nav, self._avoid_for, self.unverified, navs = None, {}, [], []
         while i < len(steps):
             s = steps[i]
+            self._avoid = self._avoid_for.get(i, [])
+            self._last_nav, log0 = None, len(log)
             i += 1
             try:
                 reps = max(1, min(int(s.get("times") or 1), 20))
@@ -943,17 +1393,48 @@ class TestRunner:
                 log.append(dict(step=s.get("step"), op=s.get("op"), ok=ok, info=info, chosen_by=who))
                 if not ok:
                     break
+            if s.get("op") in ("open", "back", "press", "switch_tab", "close_tab") or self._switch is not None:
+                navs.clear()        # a fresh start: earlier clicks can not be undone with back
+            if self._last_nav and ok:
+                navs.append(dict(self._last_nav, idx=i - 1, log=log0, step=s.get("step"), to=page.url))
+            miss = info.startswith("no matching element") and s.get("op") in ACTION
+            # a check that fails right after a click that showed nothing: that click may have been the wrong element
+            doubt = (s.get("op") or "").startswith("verify") and any(n.get("quiet") for n in navs[-self.BACK_DEPTH:])
+            if not ok and bt > 0 and navs and (miss or doubt):
+                # this step's element is not on the page, and an earlier click changed the page: one of the last few
+                # clicks was probably the wrong element. Find it, go back to before it and take another element.
+                # (a back / open / key press clears the list: clicks before it can not be undone with back)
+                c = self._culprit(page, s, [n for n in navs[-self.BACK_DEPTH:] if miss or n.get("quiet")])
+                if c is not None:
+                    bt -= 1
+                if c is not None and not self._undo(page, c["url"]):
+                    self.events.append(f"backtrack: could not go back to {c['url']} (page is {page.url})")
+                    c = None
+                if c is not None:
+                    self.events.append(f"backtrack: {s.get('step')!r} found nothing; redoing {c['step']!r} with another element")
+                    del lines[c["lines"]:]
+                    del log[c["log"]:]
+                    del navs[navs.index(c):]
+                    self._avoid_for[c["idx"]] = [c["locator"]]
+                    i = c["idx"]
+                    continue
             if not ok and not (s.get("op") or "").startswith("verify"):
                 if replans > 0:
                     replans -= 1
+                    if navs:
+                        info += (f" (the click {navs[-1]['step']!r} went from {navs[-1]['url']} to {page.url}: "
+                                 "if that was the wrong page, the first step is back)")
                     try:
                         new = self._replan(page, case, steps, i - 1, log, info)
                     except Exception:
                         new = None
+                    self.events.append(f"replan: {s.get('step')!r} failed ({info[:80]}); {len(new or [])} new step(s)")
                     if new:
+                        s["_healed"] = True        # the repaired steps that follow take its place in a replay
                         steps[i:] = new
                         self.vars_planned |= {str(x.get("value")) for x in new if x.get("op") == "save"}
                         log[-1]["info"] += f" (replanned: {len(new)} steps)"
+                        log[-1]["healed"] = True        # what follows is the repaired path; this failure is not in the script
                         continue
                 break   # an action failed: later steps would run on the wrong page
-        return Result(steps, log, lines, self.usage, list(self.dialogs))
+        return Result(steps, log, lines, self.usage, list(self.dialogs), list(self.events))
