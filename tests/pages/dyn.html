@@ -1,0 +1,10 @@
+<!doctype html><title>Dynamic</title>
+<h1>Shop</h1>
+<div id="banner" hidden>We use cookies <button onclick="document.getElementById('banner').hidden=true;document.getElementById('st').textContent='Cookies accepted'">Accept cookies</button></div>
+<script>if (location.search.includes('banner')) document.getElementById('banner').hidden=false;</script>
+<button onclick="document.getElementById('o').innerHTML='Your order number is <b id=oid>A1234</b>'">Place order</button>
+<p id="o"></p>
+<label>Track order <input id="trk" type="text"></label>
+<button onclick="document.getElementById('t').textContent='Tracking '+document.getElementById('trk').value">Track</button>
+<p id="t"></p><p id="st"></p>
+<button onclick="n=(window.n||0)+1;document.getElementById('c').textContent='Clicked '+n+' times'">Add one</button><p id="c"></p>

@@ -60,9 +60,24 @@ Use open only with a full URL; going to a page by its link ("open the cart") is 
 Example (made-up values; take every real value from the test case, never from this example):
 {"steps": [{"step": "Type blue widget in the search box", "op": "type", "target": "search box", "value": "blue widget"},
 {"step": "Verify the product Example Item is not listed", "op": "verify_absent", "value": "Example Item"}]}
+A step may also carry "times": N (do it N times: "click Next 3 times"), "optional": true (only needed sometimes:
+"if a cookie banner appears, accept it") or "if_text": "text" (do it only when that text is shown). To use a value
+the page shows (an order number) in a later step, add save(target=where it is shown, value=variable name) and write
+{variable name} in the later step's value. "For each of the first 3 items" = write those steps out 3 times.
 Answer with JSON only.
 
 Test case:
+"""
+REPLAN = PLAN.rsplit("Test case:", 1)[0].replace(
+    "Convert the manual test case into JSON steps for a test runner.",
+    "A test runner is running a manual test case and one step failed. Write the steps that are still to run, "
+    "starting with a repaired version of the failed step, as JSON steps for the runner.", 1) + """Test case:
+@CASE@
+
+Steps already done: @DONE@
+Failed step: @STEP@ (reason: @WHY@)
+The page now:
+@PAGE@
 """
 CHOOSE = """Test step: {step}
 Candidate elements on the page:
@@ -156,25 +171,36 @@ class Result:
                 f"{fn}({_q(title)}, async ({{ page }}) => {{\n{body}\n}});\n")
 
 
-EXTRA_OPS = {"scroll", "upload", "drag", "wait", "verify_count", "switch_tab", "close_tab"}
+EXTRA_OPS = {"scroll", "upload", "drag", "wait", "verify_count", "switch_tab", "close_tab", "save"}
+VAR = re.compile(r"\{([A-Za-z_]\w*)\}")
+
+
+def _tpl(raw, names):
+    """A JavaScript template literal for a value that uses saved variables: "Order {oid}" -> `Order ${oid}`."""
+    t = raw.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
+    return "`" + VAR.sub(lambda m: "${" + m[1] + "}" if m[1] in names else m[0], t) + "`"
 
 
 class TestRunner:
     __test__ = False    # not a pytest test class
     wait_text = 15.0    # seconds a wait(text) step waits for the text
 
-    def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None):
+    def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None, replan=0):
         """llm: a LangChain chat model (anything with .invoke returning a message) or a function prompt -> text.
         planner: a different model for the one planning call per test case (e.g. the same model in JSON mode).
         margin: how far (fused z-score units) the top match must lead the second to act without the LLM.
-        strict: the LLM chooses every element (for re-running a failed case)."""
+        strict: the LLM chooses every element (for re-running a failed case).
+        replan: how many times per case the planner may rewrite the remaining steps after an action step fails
+        (one extra LLM call each, with the page's summary); 0 = never."""
+        self.replan = replan
         self.llm, self.loc, self.margin, self.strict, self.wait = llm, locator or Locator(), margin, strict, wait
         self.planner, self.usage, self.last_change, self.dialogs = planner or llm, {}, "", []
         self._switch = None     # the tab the run moves to after the current step
+        self.vars, self.vars_planned, self._declared = {}, set(), set()     # values saved from the page (save step)
 
     # ---------- LLM ----------
     def ask(self, prompt, kind):
-        llm = self.planner if kind == "plan" else self.llm
+        llm = self.planner if kind in ("plan", "replan") else self.llm
         if hasattr(llm, "invoke"):
             m = llm.invoke(prompt)
             text, meta = getattr(m, "content", str(m)), getattr(m, "usage_metadata", None) or {}
@@ -187,7 +213,10 @@ class TestRunner:
         return text
 
     def plan(self, case):
-        text = self.ask(PLAN + case, "plan")
+        return self._steps_from(self.ask(PLAN + case, "plan"), case)
+
+    def _steps_from(self, text, case, numbered=True):
+        """Parse a planner reply and repair it with the test case's own text (shared by plan and replan)."""
         start = text.find("{")
         if start < 0:
             raise ValueError(f"the LLM returned no plan: {text[:200]!r}")
@@ -206,10 +235,11 @@ class TestRunner:
             if re.match(r"^\s*\w+\s*\(.*\)\s*$", str(s.get("step") or "")):
                 s["step"] = " ".join(str(x) for x in (s.get("op"), s.get("target"), s.get("value")) if x)
         for i, s in enumerate(steps):   # the step sentence is the test case's own when the counts agree
-            if len(written) == len(steps):
+            if numbered and len(written) == len(steps):
                 s["step"] = written[i]
             elif not s.get("step"):
                 s["step"] = " ".join(str(x) for x in (s.get("op"), s.get("target"), s.get("value")) if x)
+        saved = {str(x.get("value")) for x in steps if x.get("op") == "save"}      # variables the plan creates
         for s in steps:     # values must come from the test case: repair copies the model garbled
             if isinstance(s.get("value"), (int, float)) and not isinstance(s.get("value"), bool):
                 s["value"] = str(s["value"])        # {"op": "verify_count", "value": 3}
@@ -227,7 +257,7 @@ class TestRunner:
             url = re.search(r"https?://[^\s\"'|()<>]+", text) or re.search(r"https?://[^\s\"'|()<>]+", case)
             if s.get("op") == "open" and url:
                 s["value"] = url[0].rstrip(".,")
-            elif isinstance(v, str) and v:
+            elif isinstance(v, str) and v and s.get("op") != "save" and not set(VAR.findall(v)) & saved:
                 quoted = re.search(r"[\"“](.+?)[\"”]", text)
                 if quoted and v.lower() in quoted[1].lower():      # a cut-off copy of the quoted message
                     s["value"] = quoted[1]
@@ -345,7 +375,24 @@ class TestRunner:
             return {}
 
     def step(self, page, s, lines):
-        """Run one planned step; returns (ok, info, who chose the element)."""
+        """Run one planned step; returns (ok, info, who chose the element). Saved variables ({name}) in its value are
+        replaced by what the page showed, and the script keeps them as variables (a template literal)."""
+        raw = s.get("value")
+        names = set(VAR.findall(raw)) & self.vars_planned if isinstance(raw, str) else set()
+        if not names:
+            return self._step(page, s, lines)
+        miss = sorted(n for n in names if n not in self.vars)
+        if miss:
+            return False, f"the variable {miss[0]} has not been saved by an earlier step", "-"
+        now = VAR.sub(lambda m: self.vars[m[1]] if m[1] in names else m[0], raw)
+        n0 = len(lines)
+        out = self._step(page, dict(s, value=now), lines)
+        lit, tpl = _q(now), _tpl(raw, names)
+        for k in range(n0, len(lines)):
+            lines[k] = lines[k].replace(lit, tpl)
+        return out
+
+    def _step(self, page, s, lines):
         op, v = s.get("op"), s.get("value")
         if op == "open":
             page.goto(v, wait_until="domcontentloaded")
@@ -626,6 +673,80 @@ class TestRunner:
         self._switch = back
         return True, f"tab closed; now on {back.url}", "-"
 
+    # ---------- saved values ----------
+    def _op_save(self, page, s, v, lines):
+        """save(target, value=name): remember what an element shows (an order number); later steps write {name}."""
+        name = str(v or "").strip()
+        if not re.fullmatch(r"[A-Za-z_]\w*", name):
+            return False, f"{name!r} is not a usable variable name", "-"
+        hit, who = self.pick(page, s, "verify")
+        if not hit:
+            page.wait_for_timeout(1500)
+            hit, who = self.pick(page, s, "verify")
+        if not hit:
+            return False, "element not found", who
+        js, lv = self.code_loc(page, hit, s["step"])
+        is_input = lv.evaluate("e => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName)")
+        text = (lv.input_value() if is_input else lv.inner_text()).strip()
+        if not text:
+            return False, "the element shows nothing to save", who
+        self.vars[name] = text
+        kw = "" if name in self._declared else "let "
+        self._declared.add(name)
+        lines.append(f"{kw}{name} = (await {js}.{'inputValue' if is_input else 'innerText'}()).trim();")
+        return True, f"saved {name} = {text[:80]!r}", who
+
+    # ---------- conditions, repeats, replanning ----------
+    def _exec(self, page, s, lines):
+        """step() with the plan's extras: if_text (only when that text is shown) and optional (never fails the run)."""
+        cond = s.get("if_text")
+        where = None
+        if cond:
+            cond = str(cond)
+            found = [None]
+
+            def check():
+                found[0] = self._where(page, cond)
+                return found[0] is not None
+            if not self._until(check, limit=1.0):
+                return True, f"skipped: {cond!r} is not shown", "-"
+            where = found[0]
+        optional = bool(s.get("optional"))
+        body = lines if not (where or optional) else []
+        try:
+            ok, info, who = self.step(page, s, body)
+        except Exception as e:
+            if not optional:
+                raise
+            ok, info, who = False, f"error: {str(e)[:200]}", "-"
+        if body is lines:
+            return ok, info, who
+        if not ok:
+            return (True, f"skipped (optional): {info}", who) if optional else (ok, info, who)
+        if where:
+            lines.append(f"if (await {where}.getByText({_q(cond)}).filter({{ visible: true }}).count() > 0) {{")
+            lines += ["  " + x for x in body]
+            lines.append("}")
+        else:
+            lines += ["try {"] + ["  " + x for x in body] + ["} catch (e) { /* optional step */ }"]
+        return ok, info, who
+
+    def _replan(self, page, case, steps, k, log, why):
+        """The planner rewrites the steps from the failed one on, knowing what is done and what the page shows."""
+        from .diff import summary
+        from .locate import observe
+        try:
+            page_text = "\n".join(summary(observe(page)))[:1500]
+        except Exception:
+            page_text = f"{page.title()} {page.url}"
+        done = "; ".join(x["step"] or "" for x in log if x["ok"])[:800] or "none"
+        prompt = (REPLAN.replace("@CASE@", case).replace("@DONE@", done).replace("@STEP@", str(steps[k].get("step")))
+                  .replace("@WHY@", why[:300]).replace("@PAGE@", page_text))
+        new = self._steps_from(self.ask(prompt, "replan"), case, numbered=False)
+        for x in new:       # steps the case's numbering can not map: keep their own wording
+            x.setdefault("step", " ".join(str(y) for y in (x.get("op"), x.get("target"), x.get("value")) if y))
+        return new
+
     def _has_fit(self, page, s, op):
         return any(h["role"] in FIT[op] for h in self.loc.find(page, s.get("query") or s["step"], max=8))
 
@@ -705,17 +826,40 @@ class TestRunner:
     def run(self, page, case, steps=None):
         """Run a manual test case (plain text) on a sync Playwright page. steps: an existing plan to reuse."""
         self.usage, self.last_change, self.dialogs = {}, "", []
-        steps = steps or self.plan(case)
+        self.vars, self._declared = {}, set()
+        steps = list(steps or self.plan(case))
+        self.vars_planned = {str(x.get("value")) for x in steps if x.get("op") == "save"}
         lines, log = [], []
         self._switch = None
-        for s in steps:
+        replans, i = self.replan, 0
+        while i < len(steps):
+            s = steps[i]
+            i += 1
             try:
-                ok, info, who = self.step(page, s, lines)
-            except Exception as e:
-                ok, info, who = False, f"error: {str(e)[:200]}", "-"
-            if self._switch is not None:        # an action opened a tab (or the plan switched / closed one)
-                page, self._switch = self._switch, None
-            log.append(dict(step=s.get("step"), op=s.get("op"), ok=ok, info=info, chosen_by=who))
+                reps = max(1, min(int(s.get("times") or 1), 20))
+            except (TypeError, ValueError):
+                reps = 1
+            for _ in range(reps):
+                try:
+                    ok, info, who = self._exec(page, s, lines)
+                except Exception as e:
+                    ok, info, who = False, f"error: {str(e)[:200]}", "-"
+                if self._switch is not None:        # an action opened a tab (or the plan switched / closed one)
+                    page, self._switch = self._switch, None
+                log.append(dict(step=s.get("step"), op=s.get("op"), ok=ok, info=info, chosen_by=who))
+                if not ok:
+                    break
             if not ok and not (s.get("op") or "").startswith("verify"):
+                if replans > 0:
+                    replans -= 1
+                    try:
+                        new = self._replan(page, case, steps, i - 1, log, info)
+                    except Exception:
+                        new = None
+                    if new:
+                        steps[i:] = new
+                        self.vars_planned |= {str(x.get("value")) for x in new if x.get("op") == "save"}
+                        log[-1]["info"] += f" (replanned: {len(new)} steps)"
+                        continue
                 break   # an action failed: later steps would run on the wrong page
         return Result(steps, log, lines, self.usage, list(self.dialogs))

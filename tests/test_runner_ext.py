@@ -187,3 +187,92 @@ def test_shadow_dom_elements(page, site):
         {"step": "Click Subscribe now", "op": "click", "target": "Subscribe now button"},
         {"step": "Verify Subscribed a@b.co", "op": "verify_text", "value": "Subscribed a@b.co"}])
     assert res.passed, why(res)
+
+
+class Scripted:
+    """Plans from `steps`; answers a replan request with `again`; element choices with '1'. Records prompts."""
+
+    def __init__(self, steps, again=None):
+        self.steps, self.again, self.prompts = steps, again, []
+
+    def __call__(self, prompt):
+        self.prompts.append(prompt)
+        if prompt.startswith("Convert"):
+            return json.dumps({"steps": self.steps})
+        if prompt.startswith("A test runner is running"):
+            return json.dumps({"steps": self.again or []})
+        return "1"
+
+
+def _dyn(page, site, steps, query="", again=None, **kw):
+    first = {"step": f"Open {site}/dyn.html{query}", "op": "open", "value": f"{site}/dyn.html{query}"}
+    llm = Scripted([first] + steps, again)
+    return TestRunner(llm, wait=3, **kw).run(page, "case"), llm
+
+
+def test_saved_value_is_used_later_and_is_a_variable_in_the_script(page, site):
+    res, _ = _dyn(page, site, [
+        {"step": "Click Place order", "op": "click", "target": "Place order button"},
+        {"step": "Save the order number", "op": "save", "target": "A1234 order number", "value": "oid"},
+        {"step": "Type the order number in Track order", "op": "type", "target": "Track order field", "value": "{oid}"},
+        {"step": "Click Track", "op": "click", "target": "Track button"},
+        {"step": "Verify Tracking A1234", "op": "verify_text", "value": "Tracking {oid}"}])
+    assert res.passed, why(res)
+    code = "\n".join(res.lines)
+    assert "let oid = (await" in code and ".fill(`${oid}`)" in code and "`Tracking ${oid}`" in code
+
+
+def test_variable_used_before_it_is_saved_fails_clearly(page, site):
+    res, _ = _dyn(page, site, [
+        {"step": "Type it", "op": "type", "target": "Track order field", "value": "{x}"},
+        {"step": "Save x", "op": "save", "target": "Shop heading", "value": "x"}])
+    assert not res.passed and "has not been saved" in res.log[1]["info"]
+    literal, _ = _dyn(page, site, [        # braces that are not a planned variable stay literal text
+        {"step": "Type it", "op": "type", "target": "Track order field", "value": "{braces}"}])
+    assert literal.passed, why(literal)
+
+
+def test_if_text_runs_only_when_shown(page, site):
+    steps = [{"step": "If cookies banner, accept", "op": "click", "target": "Accept cookies button",
+              "if_text": "We use cookies"},
+             {"step": "Verify Shop", "op": "verify_text", "value": "Shop"}]
+    shown, _ = _dyn(page, site, steps, query="?banner=1")
+    assert shown.passed, why(shown)
+    assert any(x["info"].startswith("Same page") or "Cookies" in x["info"] for x in shown.log[1:2])
+    code = "\n".join(shown.lines)
+    assert "if (await page.getByText(\"We use cookies\")" in code
+    absent, _ = _dyn(page, site, steps)
+    assert absent.passed and "skipped" in absent.log[1]["info"]
+    assert "We use cookies" not in "\n".join(absent.lines)
+
+
+def test_optional_step_never_fails_the_run(page, site):
+    res, _ = _dyn(page, site, [
+        {"step": "Close the newsletter popup if it appears", "op": "click", "target": "Close newsletter button",
+         "optional": True},
+        {"step": "Verify Shop", "op": "verify_text", "value": "Shop"}])
+    assert res.passed, why(res)
+    assert "skipped (optional)" in res.log[1]["info"]
+
+
+def test_times_repeats_a_step(page, site):
+    res, _ = _dyn(page, site, [
+        {"step": "Click Add one 3 times", "op": "click", "target": "Add one button", "times": 3},
+        {"step": "Verify Clicked 3 times", "op": "verify_text", "value": "Clicked 3 times"}])
+    assert res.passed, why(res)
+    assert sum("Add one" in x or ".click()" in x for x in res.lines) >= 3
+
+
+def test_replan_repairs_a_wrong_step(page, site):
+    wrong = [{"step": "Click Buy now", "op": "click", "target": "Buy now button"},
+             {"step": "Verify Your order number is A1234", "op": "verify_text", "value": "Your order number is A1234"}]
+    fixed = [{"step": "Click Place order", "op": "click", "target": "Place order button"},
+             {"step": "Verify Your order number is A1234", "op": "verify_text", "value": "Your order number is A1234"}]
+    res, llm = _dyn(page, site, wrong, again=fixed, replan=1)
+    assert res.passed or all(x["ok"] for x in res.log[2:]), why(res)
+    assert any("replanned" in x["info"] for x in res.log)
+    assert res.usage["replan"]["calls"] == 1
+    assert "Failed step: Click Buy now" in next(p for p in llm.prompts if p.startswith("A test runner"))
+    # without replanning the same plan stops at the wrong step
+    plain, _ = _dyn(page, site, wrong)
+    assert not plain.passed and len(plain.log) == 2
