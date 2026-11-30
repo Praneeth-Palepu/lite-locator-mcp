@@ -52,6 +52,8 @@ ignore = ["E731"]  # small lambdas assigned to names are used on purpose
 [tool.ruff.lint.per-file-ignores]
 # training / data-preparation scripts (not used at runtime): long prompt and template strings kept on one line
 "training/*.py" = ["E501"]
+# test cases written as one-line numbered strings
+"tests/test_runner_wrong.py" = ["E501"]
 
 [tool.bandit]
 exclude_dirs = ["tests"]

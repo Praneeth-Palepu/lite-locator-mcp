@@ -69,7 +69,8 @@ A step may also carry "times": N (do it N times: "click Next 3 times"), "optiona
 "if a cookie banner appears, accept it") or "if_text": "text" (do it only when that text is shown). To use a value
 the page shows (an order number) in a later step, add save(target=where it is shown, value=variable name) and write
 {variable name} in the later step's value. A click whose effect is not visible on the page (copy a coupon code, track
-an event) carries "no_effect": true, so the runner does not take it for a wrong element. "For each of the first 3 items" = write those steps out 3 times.
+an event) carries "no_effect": true, so the runner does not take it for a wrong element.
+"For each of the first 3 items" = write those steps out 3 times.
 Answer with JSON only.
 
 Test case:
@@ -215,7 +216,8 @@ class Result:
         step as a comment, so an incomplete script never passes by accident."""
         lines = list(self.lines)
         if self.healed and self.passed:
-            lines.insert(0, f"// healed: replanned after failing at {self.healed[0]!r}; review that the repaired path is what the case means")
+            lines.insert(0, f"// healed: replanned after failing at {self.healed[0]!r}; "
+                            "review that the repaired path is what the case means")
         if self.popups or any("dialogs" in x for x in lines):     # popups: accept them, keep their text
             lines = ["const dialogs = [];", "page.on('dialog', d => { dialogs.push(d.message()); d.accept(); });"] + lines
         body = "\n".join("  " + x for x in lines)
@@ -524,7 +526,8 @@ class TestRunner:
         if s.get("invented") and op in ("verify_text", "verify_value"):
             if self._where(page, str(v)) is not None:
                 # the test case gave no value, the planner knew one, and the page shows it right now: assert it, and say so
-                lines.append(f"// the test case gives no expected value; {str(v)!r} was read from the page when this was generated")
+                lines.append(f"// the test case gives no expected value; {str(v)!r} was read from the page "
+                             "when this was generated")
                 self.assumed.append(s.get("step"))
             else:
                 lines.append(f"// not checked: {s.get('step')} (the test case gives no expected value)")
@@ -622,7 +625,7 @@ class TestRunner:
                 if opts and v not in [o[0] for o in opts] and kw == {"label": v}:     # fail now, not after 30 s
                     return False, f"no option {v!r} (options: {[o[0] for o in opts][:12]})", who
             if action in ("click", "check", "uncheck", "fill", "keys") and not self._until(
-                    lambda: self._enabled(lv), self.wait):
+                    lambda lv=lv: self._enabled(lv), self.wait):
                 return False, (f"{hit['doc'][:60]} is disabled (a required field may be empty, or an earlier step is "
                                "missing)"), who
             m0 = self._marks(page)
@@ -636,7 +639,8 @@ class TestRunner:
                 except Exception:
                     href = None
             reqs = []
-            on_req = lambda r: reqs.append(r.url) if r.resource_type in ("xhr", "fetch", "document") else None  # noqa: E731
+            on_req = lambda r, reqs=reqs: (   # noqa: E731
+                reqs.append(r.url) if r.resource_type in ("xhr", "fetch", "document") else None)
             page.on("request", on_req)
             try:    # alerts / confirms are accepted, like a user would
                 res = act(page, lv, action, v, wait_max=self.settle, dialog="accept")
@@ -690,7 +694,8 @@ class TestRunner:
       try { const c = navigator.clipboard, o = c.writeText.bind(c);
             c.writeText = (t) => { w.__fx.copy++; return o(t).catch(() => {}); }; } catch (e) {}
       try { const x = document.execCommand.bind(document);
-            document.execCommand = (n, ...a) => { if (String(n).toLowerCase() === 'copy') w.__fx.copy++; return x(n, ...a); }; } catch (e) {}
+            document.execCommand = (n, ...a) => {
+              if (String(n).toLowerCase() === 'copy') w.__fx.copy++; return x(n, ...a); }; } catch (e) {}
       document.addEventListener('copy', () => { w.__fx.copy++; }, true); }
       return w.__fx.copy; }"""
     STATE_JS = """e => [e.outerHTML.slice(0, 1500), e.checked, e.disabled, e.open, e.value, e.scrollTop].join('|')"""
@@ -719,7 +724,8 @@ class TestRunner:
     def _mark_form(lv):
         """Mark the form around the field just typed into (data-er-form), so a later click can prefer its button."""
         try:
-            return bool(lv.evaluate("""e => { document.querySelectorAll('[data-er-form]').forEach(x => x.removeAttribute('data-er-form'));
+            return bool(lv.evaluate("""e => {
+                document.querySelectorAll('[data-er-form]').forEach(x => x.removeAttribute('data-er-form'));
                 const f = e.closest('form, [role=form], fieldset'); if (!f) return false;
                 f.setAttribute('data-er-form', '1'); return true }"""))
         except Exception:
@@ -781,7 +787,8 @@ class TestRunner:
     BACK_DEPTH = 3      # how many of the latest page-changing clicks backtracking may consider
 
     def _culprit(self, page, s, navs):
-        """Which of the latest page-changing (or effect-less) clicks took the run to a page without the failed step's element. One
+        """Which of the latest page-changing (or effect-less) clicks took the run to a page without the failed step's
+        element. One
         candidate: no question needed. Several: one short LLM call (it sees the clicks and where each led)."""
         if not navs:
             return None
@@ -791,7 +798,8 @@ class TestRunner:
             title = page.title()
         except Exception:
             title = ""
-        lst = "\n".join(f"{k}. {n['step']} ({'no visible effect' if n.get('quiet') else 'went from ' + n['url'] + ' to ' + n['to']})" for k, n in enumerate(navs, 1))
+        where = lambda n: "no visible effect" if n.get("quiet") else f"went from {n['url']} to {n['to']}"  # noqa: E731
+        lst = "\n".join(f"{k}. {n['step']} ({where(n)})" for k, n in enumerate(navs, 1))
         txt = self.ask(BACK.format(step=s["step"], page=f"{title} {page.url}", clicks=lst), "choose")
         m = re.search(r"\d+", txt)
         k = int(m[0]) if m else 0
@@ -1050,7 +1058,8 @@ class TestRunner:
           || e.placeholder || e.name || e.id || '';
         const sel = e.tagName === 'SELECT';
         if (sel && e.selectedIndex > 0) continue;
-        out.push({ label: lab.replace(/\\s+/g, ' ').replace(/\\*/g, '').trim(), type: sel ? 'select' : ty || e.tagName.toLowerCase(),
+        out.push({ label: lab.replace(/\\s+/g, ' ').replace(/\\*/g, '').trim(),
+          type: sel ? 'select' : ty || e.tagName.toLowerCase(),
           required: e.required || e.getAttribute('aria-required') === 'true' || /\\*/.test(lab),
           options: sel ? [...e.options].slice(0, 40).map(o => o.text.trim()).filter(x => x) : [] });
       }
@@ -1173,11 +1182,14 @@ class TestRunner:
       const vis = e => { const r = e.getBoundingClientRect(), c = getComputedStyle(e);
         return r.width > 0 && r.height > 0 && c.visibility !== 'hidden' };
       const out = [];
-      for (const e of document.querySelectorAll('[aria-haspopup]:not([aria-haspopup=false]), [aria-expanded=false], summary, [aria-controls]')) {
+      const sel = '[aria-haspopup]:not([aria-haspopup=false]), [aria-expanded=false], summary, [aria-controls]';
+      for (const e of document.querySelectorAll(sel)) {
         if (!vis(e) || e.disabled) continue;
-        const own = (e.innerText || e.getAttribute('aria-label') || e.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();
+        const own = (e.innerText || e.getAttribute('aria-label') || e.getAttribute('title') || '')
+          .replace(/\\s+/g, ' ').trim();
         let box = e.getAttribute('aria-controls') && document.getElementById(e.getAttribute('aria-controls'));
-        if (!box || vis(box)) box = e.nextElementSibling && !vis(e.nextElementSibling) ? e.nextElementSibling : e.parentElement;
+        if (!box || vis(box)) box = e.nextElementSibling && !vis(e.nextElementSibling)
+          ? e.nextElementSibling : e.parentElement;
         const inner = (box ? box.textContent : '').replace(/\\s+/g, ' ').trim();
         if (!own || inner.length < 4 || inner === own) continue;
         out.push({ text: own.slice(0, 60), opens: inner.replace(own, '').trim().slice(0, 260),
@@ -1411,7 +1423,8 @@ class TestRunner:
                     self.events.append(f"backtrack: could not go back to {c['url']} (page is {page.url})")
                     c = None
                 if c is not None:
-                    self.events.append(f"backtrack: {s.get('step')!r} found nothing; redoing {c['step']!r} with another element")
+                    self.events.append(f"backtrack: {s.get('step')!r} found nothing; redoing {c['step']!r} "
+                                       "with another element")
                     del lines[c["lines"]:]
                     del log[c["log"]:]
                     del navs[navs.index(c):]
@@ -1434,7 +1447,7 @@ class TestRunner:
                         steps[i:] = new
                         self.vars_planned |= {str(x.get("value")) for x in new if x.get("op") == "save"}
                         log[-1]["info"] += f" (replanned: {len(new)} steps)"
-                        log[-1]["healed"] = True        # what follows is the repaired path; this failure is not in the script
+                        log[-1]["healed"] = True        # the repaired path follows; this failure is not in the script
                         continue
                 break   # an action failed: later steps would run on the wrong page
         return Result(steps, log, lines, self.usage, list(self.dialogs), list(self.events))
