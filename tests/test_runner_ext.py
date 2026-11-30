@@ -14,8 +14,12 @@ class FakeLLM:
 
 
 def run(page, site, steps, **kw):
-    steps = [dict(s, step=s["step"].format(site=site), **({"value": s["value"].format(site=site)} if isinstance(s.get("value"), str) else {}))
-             for s in [{"step": "Open {site}/ext.html", "op": "open", "value": "{site}/ext.html"}] + steps]
+    def fill(s):
+        s = dict(s, step=s["step"].format(site=site))
+        if isinstance(s.get("value"), str):
+            s["value"] = s["value"].format(site=site)
+        return s
+    steps = [fill(s) for s in [{"step": "Open {site}/ext.html", "op": "open", "value": "{site}/ext.html"}] + steps]
     return TestRunner(FakeLLM(steps), wait=2, **kw).run(page, "case")
 
 
@@ -362,3 +366,45 @@ def test_wait_on_a_message_with_no_id_anywhere(page, site):
     assert res.passed, why(res)
     wait = "\n".join(res.lines).split(".click();")[1].split("\n")[1]
     assert 'getByText("Profile updated", { exact: true })' in wait and "toBeVisible" in wait
+
+
+def _loading(page, site, steps, **kw):
+    first = {"step": f"Open {site}/loading.html", "op": "open", "value": f"{site}/loading.html"}
+    return TestRunner(Scripted([first] + steps), wait=4, **kw).run(page, "case")
+
+
+def test_verify_absent_does_not_pass_while_the_page_is_still_loading(page, site):
+    res = _loading(page, site, [
+        {"step": "Click Search", "op": "click", "target": "Search button"},
+        {"step": "Verify Widget is not listed", "op": "verify_absent", "value": "Widget"}])
+    assert not res.passed
+    assert "Widget" in res.log[-1]["info"] or "loading" in res.log[-1]["info"]
+
+
+def test_verify_absent_passes_when_really_absent(page, site):
+    res = _loading(page, site, [
+        {"step": "Click Search gadgets", "op": "click", "target": "Search gadgets button"},
+        {"step": "Verify Widget is not listed", "op": "verify_absent", "value": "Widget"}])
+    assert res.passed, why(res)
+
+
+def test_verify_text_prefers_an_element_that_is_exactly_the_text(page, site):
+    res = _loading(page, site, [
+        {"step": "Verify Catalog is shown", "op": "verify_text", "value": "Catalog"},
+        {"step": "Verify Order total is shown", "op": "verify_text", "value": "Order total"}])
+    assert res.passed, why(res)
+    code = "\n".join(res.lines)
+    assert 'getByText("Catalog", { exact: true })' in code        # the heading is exactly "Catalog"
+    assert 'getByText("Order total").filter' in code               # only part of a longer text: substring
+
+
+def test_model_number_in_a_target_must_match_the_candidate(page, site):
+    res = _loading(page, site, [
+        {"step": "Click Compare XJ-200", "op": "click", "target": "Compare XJ-200 link"},
+        {"step": "Verify Opened XJ-200", "op": "verify_text", "value": "Opened XJ-200"}])
+    assert res.passed, why(res)
+
+
+def test_settle_time_is_configurable(page, site):
+    r = TestRunner(Scripted([]), settle=1.5)
+    assert r.settle == 1.5 and TestRunner(Scripted([])).settle == 3.0

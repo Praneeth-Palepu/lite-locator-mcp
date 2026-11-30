@@ -33,7 +33,8 @@ from .locate import _OPTS_JS, Locator, _match_option, act, to_locator
 from .stable import ORDINAL, VOLATILE, stable_for
 
 PLAN = """Convert the manual test case into JSON steps for a test runner. Ops:
-open(value=url) | click(target) | type(target, value) | select(target, value=option text, its value or its position such as 2nd; custom dropdowns too) | check(target) |
+open(value=url) | click(target) | type(target, value) |
+select(target, value=option text, its value or its position such as 2nd; custom dropdowns too) | check(target) |
 uncheck(target) | press(value=key, e.g. Enter, Tab) | back | verify_text(value=text that must be visible) |
 verify_absent(value=text that must not be shown) | verify_url(value=part of the URL) |
 verify_value(target, value=expected value or text of that one element) |
@@ -91,6 +92,8 @@ or on another page (e.g. a product page). Elements on the page now:
 {cands}
 Reply with only the number of the ONE element to click first to get there, or 0 if none of them leads there."""
 
+# names that must be on a candidate: capitalised words, and model numbers such as XJ-200 (a letter and a digit; not "2nd")
+NAMES = r"\b(?:[A-Z][\w-]*|(?!\d+(?:st|nd|rd|th)\b)(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]+)"
 ANY = re.compile(r"\b(?:any|some|a random|whichever)\b(?! of the following)", re.I)
 
 FIT = {"type": {"textbox", "searchbox", "spinbutton", "combobox"}, "select": {"combobox", "listbox"},
@@ -106,7 +109,7 @@ COUNT_ROLES = {"row": "row", "link": "link", "button": "button", "heading": "hea
                "listitem": "listitem", "list item": "listitem", "textbox": "textbox", "cell": "cell"}
 # short visible texts of test-id elements: what an action changed (a badge 1 -> 2), to wait on in the script
 MARKS_JS = """() => { const out = {}, seen = new Set(), ATTRS = ['data-test', 'data-testid', 'data-qa', 'id'];
-  const generated = (v) => /\\d{3,}|^:r|^[0-9a-f]{8}-|^(?:ember|react-|radix-|mui-|ng-)/i.test(v);   // ids frameworks make up
+  const generated = (v) => /\\d{3,}|^:r|^[0-9a-f]{8}-|^(?:ember|react-|radix-|mui-|ng-)/i.test(v);   // made-up ids
   for (const e of document.querySelectorAll('[data-test],[data-testid],[data-qa],[id]')) {
     const k = ATTRS.find(a => e.getAttribute(a) !== null && (a !== 'id' || !generated(e.id)));
     if (!k || (k === 'id' && !/^[A-Za-z][\\w-]*$/.test(e.id))) continue;
@@ -190,14 +193,15 @@ class TestRunner:
     __test__ = False    # not a pytest test class
     wait_text = 15.0    # seconds a wait(text) step waits for the text
 
-    def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None, replan=0):
+    def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None, replan=0, settle=3.0):
         """llm: a LangChain chat model (anything with .invoke returning a message) or a function prompt -> text.
         planner: a different model for the one planning call per test case (e.g. the same model in JSON mode).
         margin: how far (fused z-score units) the top match must lead the second to act without the LLM.
         strict: the LLM chooses every element (for re-running a failed case).
+        settle: seconds to wait for a click's effect before reporting "no change" (raise it for slow servers).
         replan: how many times per case the planner may rewrite the remaining steps after an action step fails
         (one extra LLM call each, with the page's summary); 0 = never."""
-        self.replan = replan
+        self.replan, self.settle = replan, settle
         self.llm, self.loc, self.margin, self.strict, self.wait = llm, locator or Locator(), margin, strict, wait
         self.planner, self.usage, self.last_change, self.dialogs = planner or llm, {}, "", []
         self._switch = None     # the tab the run moves to after the current step
@@ -318,17 +322,21 @@ class TestRunner:
                 return None
         return best[2]
 
-    def pick(self, page, s, op, exclude=(), note=""):
-        """The element for a step: the library's top match when confident, else the LLM's choice from the shortlist."""
-        hits = [h for h in self.loc.find(page, s.get("query") or s["step"], max=8) if h["locator"] not in exclude]
+    def pick(self, page, s, op, exclude=(), note="", wide=False):
+        """The element for a step: the library's top match when confident, else the LLM's choice from the shortlist.
+        When nothing fits (or the LLM says none of them), it looks once more over a wider shortlist: the right
+        element is sometimes just outside the first few."""
+        hits = [h for h in self.loc.find(page, s.get("query") or s["step"], max=25 if wide else 8)
+                if h["locator"] not in exclude]
         if op in FIT:   # typing needs a text box, check a checkbox …: only elements that can take the action
             hits = [h for h in hits if h["role"] in FIT[op]]
         if not hits:
-            return None, "none"
-        # a named thing to act on ("Claw Hammer"); for checks the name is the expected value, not the element
-        names = re.findall(r"\b[A-Z][\w-]*", s.get("target") or "") if op in ACTION else []
+            return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
+        # a named thing to act on ("Claw Hammer", "XJ-200"); for checks the name is the expected value, not the element
+        names = re.findall(NAMES, s.get("target") or "") if op in ACTION else []
         if names and not note and not any(all(n.lower() in h["doc"].lower() for n in names) for h in hits):
-            return None, "none"     # it is not on the page (yet): wait / open something first, don't guess
+            # it is not on the page (yet): wait / open something first, don't guess
+            return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
         if not self.strict and not note:
             exact = self.exact_title(page, s.get("query") or s["step"], hits[:5], s.get("target"))
             if exact is not None:
@@ -343,6 +351,8 @@ class TestRunner:
         m = re.search(r"\d+", self.ask(CHOOSE.format(step=s.get("query") or s["step"], cands=cands, note=note),
                                        "choose"))
         k = int(m[0]) if m else 0
+        if not 0 < k <= len(hits) and not wide and len(hits) >= 5:      # "none of these": look over a wider list
+            return self.pick(page, s, op, exclude, note, wide=True)
         return (hits[k - 1] if 0 < k <= len(hits) else None), "llm"
 
     def code_loc(self, page, hit, step):
@@ -415,14 +425,18 @@ class TestRunner:
         if op in ("verify_text", "verify_absent", "verify_url") and not v:
             return False, "the plan has no expected value for this check", "-"
         if op == "verify_text":
-            found = [None]
+            found, exact = [None], [False]
 
-            def cond():
-                found[0] = self._where(page, v)
+            def cond():     # an element that is exactly this text is the better proof; else one that contains it
+                found[0] = self._where(page, v, exact=True)
+                exact[0] = found[0] is not None
+                if found[0] is None:
+                    found[0] = self._where(page, v)
                 return found[0] is not None
             ok = self._until(cond)
             where = found[0] or "page"      # "page", or page.frameLocator(...) when the text is inside an iframe
-            lines.append(f"await expect({where}.getByText({_q(v)}).filter({{ visible: true }}).first()).toBeVisible();")
+            opt = ", { exact: true }" if exact[0] else ""
+            lines.append(f"await expect({where}.getByText({_q(v)}{opt}).filter({{ visible: true }}).first()).toBeVisible();")
             if not ok:      # text split across elements ("$360 <small>*includes tax</small>"): the page's own text
                 flat = lambda t: re.sub(r"\s+", " ", t).strip().lower()     # noqa: E731
                 try:
@@ -439,10 +453,19 @@ class TestRunner:
                 return True, "appeared after the previous action (transient message)", "-"
             return ok, "visible" if ok else f"text not visible: {v}", "-"
         if op == "verify_absent":
-            ok = self._until(lambda: self._where(page, v) is None)
+            # absent AND the page is not still loading, and still absent a moment later: a list that has not been
+            # filled yet, or a spinner, must not count as "the text is not shown"
+            ok = self._until(lambda: self._where(page, v) is None and not self._busy(page))
+            if ok:
+                page.wait_for_timeout(500)
+                ok = self._where(page, v) is None
             for _, where, _ in frame_roots(page):
                 lines.append(f"await expect({where}.getByText({_q(v)}).filter({{ visible: true }})).toHaveCount(0);")
-            return ok, "absent" if ok else f"text still shown: {v}", "-"
+            if ok:
+                return True, "absent", "-"
+            if self._where(page, v) is None:
+                return False, f"cannot confirm {v!r} is absent: the page is still loading", "-"
+            return False, f"text still shown: {v}", "-"
         if op == "verify_url":
             ok = self._until(lambda: v in page.url)
             lines.append(f"await expect(page).toHaveURL(new RegExp({_q(re.escape(v))}));")
@@ -485,7 +508,8 @@ class TestRunner:
                     return False, f"no option {v!r} (options: {[o[0] for o in opts][:12]})", who
             m0 = self._marks(page)
             tabs = list(page.context.pages)
-            res = act(page, lv, action, v, dialog="accept")      # alerts / confirms are accepted, like a user would
+            # alerts / confirms are accepted, like a user would
+            res = act(page, lv, action, v, wait_max=self.settle, dialog="accept")
             self.last_change = res
             self.dialogs += [m[2] for m in re.finditer(r"A browser dialog appeared: (['\"])(.*?)\1 \(it was", res)]
             changed = "No change detected" not in res or "dialog appeared" in res or "new tab opened" in res
@@ -527,11 +551,21 @@ class TestRunner:
         return True, "scrolled into view", who
 
     @staticmethod
-    def _where(page, text):
-        """The code prefix of where `text` is visible: "page", the frame_locator chain of an iframe, or None."""
+    def _busy(page):
+        """True while the page shows a loading indicator (aria-busy, a progress bar, "Loading...")."""
+        try:
+            return (page.locator('[aria-busy="true"], [role="progressbar"]').filter(visible=True).count() > 0
+                    or page.get_by_text(re.compile(r"^\s*(loading|please wait)\b", re.I)).filter(visible=True).count() > 0)
+        except Exception:
+            return False
+
+    @staticmethod
+    def _where(page, text, exact=False):
+        """The code prefix of where `text` is visible: "page", the frame_locator chain of an iframe, or None.
+        exact: an element whose whole text is `text`, not one that merely contains it."""
         for root, prefix, _ in frame_roots(page):
             try:
-                if root.get_by_text(text).filter(visible=True).count() > 0:
+                if root.get_by_text(text, exact=exact).filter(visible=True).count() > 0:
                     return prefix
             except Exception:  # noqa: S112 - frame went away while looking
                 continue
@@ -564,7 +598,8 @@ class TestRunner:
                     el, code = cand, c
                     break
         if el is None:
-            return False, f"{n} file fields on the page and none matches {target!r}" if n else "no file field on the page", "-"
+            why = f"{n} file fields on the page and none matches {target!r}" if n else "no file field on the page"
+            return False, why, "-"
         el.set_input_files(v)
         self._settle_short(page)
         lines.append(f"await {code}.setInputFiles({_q(v)});")
@@ -689,8 +724,8 @@ class TestRunner:
             return False, "this is the only tab; it is not closed", "-"
         k = tabs.index(page) if page in tabs else len(tabs) - 1
         back = tabs[k - 1] if k else tabs[1]
-        lines.append(f"{{ const tabs = page.context().pages(); const i = tabs.indexOf(page); await page.close(); "
-                     f"page = tabs[i ? i - 1 : 1]; await page.bringToFront(); }}")
+        lines.append("{ const tabs = page.context().pages(); const i = tabs.indexOf(page); await page.close(); "
+                     "page = tabs[i ? i - 1 : 1]; await page.bringToFront(); }")
         page.close()
         back.bring_to_front()
         self._switch = back
@@ -776,7 +811,8 @@ class TestRunner:
             return False, "the plan has no option to select"
         lv.click()
         page.wait_for_timeout(300)
-        for opt, code in ((page.get_by_role("option", name=v, exact=True), f"page.getByRole('option', {{ name: {_q(v)}, exact: true }})"),
+        for opt, code in ((page.get_by_role("option", name=v, exact=True),
+                           f"page.getByRole('option', {{ name: {_q(v)}, exact: true }})"),
                           (page.get_by_role("option", name=v), f"page.getByRole('option', {{ name: {_q(v)} }})"),
                           (page.get_by_text(v, exact=True).filter(visible=True),
                            f"page.getByText({_q(v)}, {{ exact: true }}).filter({{ visible: true }})")):
@@ -806,7 +842,7 @@ class TestRunner:
         js, lv = self.code_loc(page, hits[k - 1], s["step"])
         m0 = self._marks(page)
         tabs = list(page.context.pages)
-        res = act(page, lv, "click", dialog="accept")
+        res = act(page, lv, "click", wait_max=self.settle, dialog="accept")
         if "No change detected" in res and "dialog appeared" not in res:
             return False
         self.last_change = res

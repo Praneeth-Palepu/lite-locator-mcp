@@ -46,7 +46,8 @@ def _items(snapshot):
     out = []
     for n in parse_tree(snapshot).walk():
         if n.role == "document" or (n.role in CONTAINERS and not n.name and n.role not in GROUPS
-                                    and not (n.text and MESSAGE.search(n.text))):
+                                    and not (n.text and MESSAGE.search(n.text))
+                                    and not (n.role == "listitem" and n.text)):    # a list item with its own text is content
             continue   # (an unnamed container whose own text is feedback, e.g. an error div without role=alert, stays)
         label = n.name or (n.text if n.role != "text" else "")
         text = n.text if n.text and n.text != label else ""

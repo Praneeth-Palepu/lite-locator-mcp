@@ -37,7 +37,7 @@ def root_of(page, e):
 def roots(page):
     """(root, prefix, py_prefix) for the page and every visible iframe on it, for text checks."""
     out = [(page, "page", "page")]
-    for fr, chain in frame_list_sync(page):
+    for _, chain in frame_list_sync(page):
         out.append((root_of(page, {"frame": chain}), frame_prefix(chain), frame_prefix(chain, py=True)))
     return out
 

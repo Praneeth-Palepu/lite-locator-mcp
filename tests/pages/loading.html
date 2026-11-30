@@ -1,0 +1,13 @@
+<!doctype html><title>Loading</title>
+<h1>Catalog</h1>
+<button onclick="go()">Search</button>
+<div id="res"></div>
+<script>
+function go(){ const r=document.getElementById('res');
+  r.innerHTML='<div role=progressbar>Loading</div>';
+  setTimeout(()=>{ r.innerHTML='<ul><li>Widget</li><li>Gadget</li></ul>'; }, 1800); }
+</script>
+<button onclick="document.getElementById('res').innerHTML='<ul><li>Gadget</li></ul>'">Search gadgets</button>
+<p>Total price: Order total is $50</p>
+<div id="model">Model <span>XJ-200</span></div>
+<a href="#" id="l1">Compare XJ-100</a><a href="#" onclick="document.getElementById('res').textContent='Opened XJ-200';return false">Compare XJ-200</a>

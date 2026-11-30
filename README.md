@@ -108,8 +108,27 @@ Quality guards: the library acts alone only when its top match is clearly ahead,
 and is unique, or when the element's own title is exactly what the step names ("Claw Hammer", not "Claw Hammer with
 Shock Reduction Grip"); a click that changes nothing goes back to the LLM; verify steps are checked in the browser by
 code, and a value mismatch is shown to the LLM before the step fails; values come from the test case text, not from
-the model's copy of it. Step types: open, click, type, select, check, uncheck, press, back, verify text / absent / URL /
-value.
+the model's copy of it. Step types: open, click, type, type_keys, select, check, uncheck, press, back, hover, scroll, upload, drag, wait,
+switch_tab, close_tab, save, and the checks verify text / absent / URL / value / count.
+
+More complex cases (0.2.2):
+
+- **Beyond clicks and typing:** `hover` (menus that open on hover), `scroll` (to an element, or down / up / top /
+  bottom), `upload` (file inputs, also hidden ones), `drag` (an element onto another), `wait` (seconds, or until a text
+  is shown), `type_keys` (real key presses, for autocomplete and masked fields), `select` by option text, value or
+  position ("2nd option"), also in dropdowns built from divs, and `verify_count` ("5 rows", "at least 3 buttons").
+- **Tabs, frames, shadow DOM:** a click that opens a tab is followed and the script continues on it (`switch_tab`,
+  `close_tab` go between tabs); elements inside iframes (nested too) and open shadow DOM are found, acted on and
+  checked, and the script uses `frameLocator`.
+- **Values and flow:** `save` keeps what the page shows (an order number) and later steps use it as `{name}`, kept as a
+  variable in the script. A step can carry `times: N`, `optional: true` (never fails the run) or `if_text: "..."`
+  (only when that text is shown). `TestRunner(llm, replan=1)` lets the planner rewrite the remaining steps once after a
+  failed action (one more LLM call, with a summary of the page).
+- **Stricter checks:** a text check prefers an element that is exactly that text; "is not listed" waits until the page
+  has stopped loading and is still absent half a second later; the right element is looked for over a wider list
+  before a step fails; `TestRunner(llm, settle=6)` waits longer before reporting "no change" on slow servers.
+- **Sturdier scripts without test ids:** waits on elements with a plain id, on the message an action showed, and on
+  the address when a page has no usable title.
 
 ## 2. LangGraph agent with Playwright MCP (three lines change)
 
@@ -280,11 +299,12 @@ summaries list them, and `trim_snapshots` keeps the messages of the snapshots it
 
 ## Limits
 
-- Checks over a whole page or list (counts, "all items", sorted order): TestRunner checks texts, URLs and single
-  values; an agent should use `browser_snapshot` for these (the hint says so).
+- Checks over a whole page or list ("all items", sorted order): TestRunner checks texts, URLs, single values and
+  counts; an agent should use `browser_snapshot` for the rest (the hint says so).
 - The right element is outside the shortlist for roughly 10–18% of hard steps; TestRunner then fails the step (the
   healer retries with the LLM choosing), an agent takes the full snapshot.
-- English pages only (the models are English).
+- English pages only (the models are English). Closed shadow roots and iframes that Playwright cannot reach are not
+  searched. Loops are written out step by step (`times`), not as a loop in the script.
 - Visual-only changes (colours, canvas charts) are invisible in accessibility snapshots.
 - Test cases still need a human review: a wrong expectation in a test case is reported as a failure, as it should be.
 

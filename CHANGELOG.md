@@ -2,7 +2,7 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
-## Unreleased (branch runner-extended, not released)
+## 0.2.2 (2026-11-30)
 **What:** `TestRunner` handles cases it could not before. Existing behaviour is unchanged unless a plan uses the new
 steps (checked by the full existing test suite).
 - New steps: `hover`, `scroll` (to an element, or down / up / top / bottom), `upload` (file inputs, also hidden ones),
@@ -21,6 +21,17 @@ steps (checked by the full existing test suite).
 - Script waits without test ids: elements with a plain id (not framework-generated, not timers), messages shown by the
   action, and the URL when the new page has no usable title.
 - Fix: a label that wraps a `<select>` put the option texts into the select's name, so it was never found.
+- Stricter checks (the weak spots found by reading the code):
+  - `verify_absent` waits until the page is not loading (aria-busy, a progress bar, "Loading...") and still finds the
+    text absent 0.5 s later; if the page keeps loading it fails with "cannot confirm ... is absent" instead of passing.
+  - `verify_text` prefers an element that is exactly that text (the script then uses `exact: true`); a longer text that
+    contains it still passes.
+  - A named target also matches model numbers such as `XJ-200` (a letter and a digit; "2nd" does not count).
+  - When no candidate fits, or the LLM answers "none of these", the step looks once more over 25 candidates instead
+    of 8 before it fails.
+  - `TestRunner(settle=...)`: how long a click is given to show an effect before "no change" (default 3 s).
+  - A list item with its own text is now part of "what changed" (a click that only fills a list used to read as
+    "no change" and sent the step back to the LLM).
 **Not done / limits:** loops are unrolled at run time (no loop in the script); replan is off by default; closed shadow
 roots and cross-origin frames that Playwright cannot reach are not covered; HTML5 drag and drop only was tested.
 **Checked:** 31 new tests on local pages (tests/test_runner_ext.py) plus the existing suite: 145 passed. Known and
