@@ -1,0 +1,10 @@
+<!doctype html><title>No test ids</title>
+<h1>Counter</h1>
+<span id="cnt">0</span>
+<button onclick="setTimeout(()=>{cnt.textContent=String(+cnt.textContent+1)},400)">Increase</button>
+<button onclick="setTimeout(()=>{document.getElementById('box').innerHTML='<div role=status>Settings saved</div>'},400)">Save settings</button>
+<div id="box"></div>
+<span id="clock">12:01</span>
+<script>setInterval(()=>{clock.textContent='12:'+String(new Date().getSeconds()).padStart(2,'0')},300)</script>
+<button onclick="setTimeout(()=>document.body.insertAdjacentHTML('beforeend','<div role=status>Profile updated</div>'),400)">Update profile</button>
+<a href="notitle.html">Go next</a>

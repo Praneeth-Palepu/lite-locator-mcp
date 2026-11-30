@@ -105,12 +105,15 @@ COUNT_ROLES = {"row": "row", "link": "link", "button": "button", "heading": "hea
                "img": "img", "checkbox": "checkbox", "radio": "radio", "option": "option", "tab": "tab",
                "listitem": "listitem", "list item": "listitem", "textbox": "textbox", "cell": "cell"}
 # short visible texts of test-id elements: what an action changed (a badge 1 -> 2), to wait on in the script
-MARKS_JS = """() => { const out = {}, seen = new Set();
-  for (const e of document.querySelectorAll('[data-test],[data-testid],[data-qa]')) {
-    const k = ['data-test', 'data-testid', 'data-qa'].find(a => e.getAttribute(a) !== null);
+MARKS_JS = """() => { const out = {}, seen = new Set(), ATTRS = ['data-test', 'data-testid', 'data-qa', 'id'];
+  const generated = (v) => /\\d{3,}|^:r|^[0-9a-f]{8}-|^(?:ember|react-|radix-|mui-|ng-)/i.test(v);   // ids frameworks make up
+  for (const e of document.querySelectorAll('[data-test],[data-testid],[data-qa],[id]')) {
+    const k = ATTRS.find(a => e.getAttribute(a) !== null && (a !== 'id' || !generated(e.id)));
+    if (!k || (k === 'id' && !/^[A-Za-z][\\w-]*$/.test(e.id))) continue;
     const key = k + '=' + e.getAttribute(k);
     if (seen.has(key)) { delete out[key]; continue; } seen.add(key);
-    const t = (e.innerText || '').trim(); if (t.length && t.length <= 40 && e.offsetParent !== null) out[key] = t; }
+    const t = (e.innerText || '').trim(); if (t.length && t.length <= 40 && e.offsetParent !== null) out[key] = t;
+    if (seen.size > 400) break; }
   return out }"""
 TITLE_JS = """e => { const x = e.querySelector('h1,h2,h3,h4,h5,h6');
   const lab = (e.labels && e.labels[0]) ? e.labels[0].innerText : '';
@@ -813,20 +816,37 @@ class TestRunner:
         return True
 
     def _sync(self, page, res, m0, lines):
-        """Make the script wait for what the action changed, so it never races ahead of the app."""
+        """Make the script wait for what the action changed, so it never races ahead of the app. The wait is, in order
+        of preference: the new page (title, else URL), an element with a test id or a stable id whose text changed
+        (a badge 1 -> 2), or a message the page showed (alert, status) that is still on the page."""
         if "dialog appeared" in res:    # e.g. "Product added" after the server answered: wait for that popup
             lines.append(f"await expect.poll(() => dialogs.length).toBeGreaterThanOrEqual({len(self.dialogs)});")
-        if res.startswith("Navigated"):
+        if res.startswith("Navigated") or "\nNavigated to a new page" in res:
             t = page.title()
             if t and not VOLATILE.search(t):
                 lines.append(f"await expect(page).toHaveTitle({_q(t)});")
+            else:       # no usable title: the address (without query or fragment)
+                path = re.sub(r"[?#].*$", "", page.url)
+                if path and not VOLATILE.search(path):
+                    lines.append(f"await expect(page).toHaveURL(new RegExp({_q(re.escape(path))}));")
         elif "No change detected" not in res:
             m1 = self._marks(page)
-            changed = sorted(((k, t) for k, t in m1.items() if m0.get(k) != t and not VOLATILE.search(k)),
+            clock = re.compile(r"\d{1,2}:\d{2}|\b(?:ago|seconds?|minutes?)\b", re.I)    # ids of timers change by themselves
+            changed = sorted(((k, t) for k, t in m1.items() if m0.get(k) != t and not VOLATILE.search(k)
+                              and not (k.startswith("id=") and (clock.search(t) or len(t) > 25))),
                              key=lambda x: len(x[1]))     # the innermost / shortest: the badge, not the whole link
             for k, t in changed[:1]:
                 attr, val = k.split("=", 1)
                 lines.append(f"await expect(page.locator({_q(f'[{attr}={_q(val)}]')})).toHaveText({_q(t)});")
+            if not changed:     # no test id or id to wait on: wait for the message the action showed
+                for m in re.finditer(r'^\+ (?:alert|status|alertdialog|dialog)\b[^"\n]*"([^"\n]{3,80})"', res, re.M):
+                    try:
+                        if page.get_by_text(m[1], exact=True).filter(visible=True).count() == 1:
+                            lines.append(f"await expect(page.getByText({_q(m[1])}, {{ exact: true }})"
+                                         ".filter({ visible: true })).toBeVisible();")
+                            break
+                    except Exception:  # noqa: S112 - page changing: no wait recorded
+                        continue
 
     def _verify_value(self, page, s, v, lines):
         hit, who = self.pick(page, s, "verify")

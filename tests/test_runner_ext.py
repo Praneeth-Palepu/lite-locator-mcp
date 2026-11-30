@@ -319,3 +319,46 @@ def test_select_of_a_missing_option_fails_fast(page, site):
     t0 = time.time()
     res = _inputs(page, site, [{"step": "Select Huge in Size", "op": "select", "target": "Size dropdown", "value": "Huge"}])
     assert not res.passed and time.time() - t0 < 60
+
+
+def _noids(page, site, steps):
+    first = {"step": f"Open {site}/noids.html", "op": "open", "value": f"{site}/noids.html"}
+    return TestRunner(Scripted([first] + steps), wait=3).run(page, "case")
+
+
+def test_wait_on_an_element_with_a_plain_id(page, site):
+    res = _noids(page, site, [
+        {"step": "Click Increase", "op": "click", "target": "Increase button"},
+        {"step": "Verify 1", "op": "verify_value", "target": "counter", "value": "1"}])
+    assert res.passed or res.log[1]["op"] == "verify_value", why(res)
+    code = "\n".join(res.lines)
+    assert 'id=\\"cnt\\"' in code and 'toHaveText("1")' in code       # waits for the counter, not a test id
+    assert "clock" not in code                                       # the ticking clock is not a wait
+
+
+def test_wait_on_a_message_without_any_id(page, site):
+    res = _noids(page, site, [
+        {"step": "Click Save settings", "op": "click", "target": "Save settings button"},
+        {"step": "Verify Settings saved", "op": "verify_text", "value": "Settings saved"}])
+    assert res.passed, why(res)
+    code = "\n".join(res.lines)
+    # waits on the message (its wrapper has a plain id here), before the explicit verify step
+    first_wait = code.split(".click();")[1].split("\n")[1]
+    assert "Settings saved" in first_wait and "expect" in first_wait, code
+
+
+def test_navigation_without_a_title_waits_on_the_address(page, site):
+    res = _noids(page, site, [
+        {"step": "Click Go next", "op": "click", "target": "Go next link"},
+        {"step": "Verify Next page body", "op": "verify_text", "value": "Next page body"}])
+    assert res.passed, why(res)
+    assert "toHaveURL" in "\n".join(res.lines) and "notitle" in "\n".join(res.lines)
+
+
+def test_wait_on_a_message_with_no_id_anywhere(page, site):
+    res = _noids(page, site, [
+        {"step": "Click Update profile", "op": "click", "target": "Update profile button"},
+        {"step": "Verify Profile updated", "op": "verify_text", "value": "Profile updated"}])
+    assert res.passed, why(res)
+    wait = "\n".join(res.lines).split(".click();")[1].split("\n")[1]
+    assert 'getByText("Profile updated", { exact: true })' in wait and "toBeVisible" in wait
