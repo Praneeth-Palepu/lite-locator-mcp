@@ -1,0 +1,9 @@
+<!doctype html><title>Shadow</title>
+<h1>Newsletter</h1>
+<signup-box></signup-box>
+<script>
+customElements.define('signup-box', class extends HTMLElement {
+  constructor(){ super(); const r = this.attachShadow({mode:'open'});
+    r.innerHTML = '<label>Work email <input id="e" type="text"></label><button id="b">Subscribe now</button><p id="m"></p>';
+    r.getElementById('b').onclick = () => r.getElementById('m').textContent = 'Subscribed ' + r.getElementById('e').value; } });
+</script>

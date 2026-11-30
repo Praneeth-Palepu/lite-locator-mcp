@@ -11,6 +11,11 @@
     '[role=textbox],[role=searchbox],[role=option],[role=slider],[onclick],[tabindex]:not([tabindex="-1"]),' +
     'a:not([href]):has(svg,i,img),[class~=btn]:not(div)';  // icon-only anchors / buttons styled by class
   const LABELLED = 'h1,h2,h3,h4,h5,h6,[role=heading],label,legend,th,img[alt]';
+  // open shadow roots (web components) are searched too; Playwright locators pierce them
+  const roots = [document];
+  const collect = (n) => n.querySelectorAll('*').forEach(e => { if (e.shadowRoot) { roots.push(e.shadowRoot); collect(e.shadowRoot); } });
+  collect(document);
+  const qsa = (sel) => roots.length === 1 ? document.querySelectorAll(sel) : roots.flatMap(r => [...r.querySelectorAll(sel)]);
   const clean = (s, n = 160) => (s || '').replace(/\s+/g, ' ').trim().slice(0, n);
   const visible = (el) => {
     const r = el.getBoundingClientRect();
@@ -104,7 +109,7 @@
     }
     return parts.join(' > ');
   };
-  document.querySelectorAll('[data-er-idx]').forEach(e => e.removeAttribute('data-er-idx'));
+  qsa('[data-er-idx]').forEach(e => e.removeAttribute('data-er-idx'));
   const seen = new Set();
   const out = [], nodes = [];
   const add = (el, kind) => {
@@ -128,10 +133,10 @@
       in_viewport: r.top < innerHeight && r.bottom > 0, css: cssPath(el),
     });
   };
-  document.querySelectorAll(INTERACTIVE).forEach(el => add(el, 'interactive'));
-  document.querySelectorAll(LABELLED).forEach(el => add(el, 'label'));
+  qsa(INTERACTIVE).forEach(el => add(el, 'interactive'));
+  qsa(LABELLED).forEach(el => add(el, 'label'));
   // labelled text blocks: leaf-ish elements with their own short text
-  document.querySelectorAll('p,span,li,td,dt,dd,div,strong,em,b,small').forEach(el => {
+  qsa('p,span,li,td,dt,dd,div,strong,em,b,small').forEach(el => {
     const t = ownText(el);
     if (t.length >= 2 && t.length <= 120 && !el.closest('a,button,label,[role=button],[role=link]')) add(el, 'text');
   });

@@ -11,6 +11,8 @@ check); callers turn them into Playwright code with js_code() / py_locator() and
 import json
 import re
 
+from .frames import frame_prefix, root_of, with_frame
+
 # ULIDs / long upper-case IDs, UUIDs, long numbers: values that change when the data is re-seeded
 VOLATILE = re.compile(r"[0-9A-HJKMNP-TV-Z]{20,}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-|\d{6,}")
 BRITTLE = re.compile(r"nth-of-type|nth-child| > |\.nth\(")     # positional: breaks when the layout changes
@@ -150,45 +152,54 @@ def rewrite_code(code, old_selector, options):
     return code
 
 
-def _first_unique_sync(page, lv):
+def _first_unique_sync(root, lv):
     for o in parse(lv.evaluate(STABLE_JS)):
         try:
-            if live(page, o).count() == 1:
+            if live(root, o).count() == 1:
                 return o
         except Exception:  # noqa: S112 - an unusable description: try the next one
             continue
     return None
 
 
-async def _first_unique_async(page, lv):
+async def _first_unique_async(root, lv):
     for o in parse(await lv.evaluate(STABLE_JS)):
         try:
-            if await live(page, o).count() == 1:
+            if await live(root, o).count() == 1:
                 return o
         except Exception:  # noqa: S112
             continue
     return None
 
 
+def _apply(h, o):
+    chain = h["element"].get("frame") if isinstance(h.get("element"), dict) else None
+    py = py_code(o)
+    if chain:
+        py = frame_prefix(chain, py=True) + py[len("page"):]
+    h.update(locator=with_frame(js_code(o), chain), py=py, strategy="stable", stable=o)
+
+
 def make_stable(page, hits, step, live_of):
     """Give find() hits whose locator would break (database IDs, positional CSS) a stable one, in place:
-    hit["locator"] / hit["py"] become the label / card heading / row / text locator, hit["stable"] keeps it."""
+    hit["locator"] / hit["py"] become the label / card heading / row / text locator, hit["stable"] keeps it.
+    Elements inside an iframe get their description inside that frame."""
     for h in hits:
         if needs_stable(h["locator"], step):
             try:
-                o = _first_unique_sync(page, live_of(page, h))
+                o = _first_unique_sync(root_of(page, h["element"]), live_of(page, h))
             except Exception:
                 o = None
             if o:
-                h.update(locator=js_code(o), py=py_code(o), strategy="stable", stable=o)
+                _apply(h, o)
 
 
 async def amake_stable(page, hits, step, live_of):
     for h in hits:
         if needs_stable(h["locator"], step):
             try:
-                o = await _first_unique_async(page, live_of(page, h))
+                o = await _first_unique_async(root_of(page, h["element"]), live_of(page, h))
             except Exception:
                 o = None
             if o:
-                h.update(locator=js_code(o), py=py_code(o), strategy="stable", stable=o)
+                _apply(h, o)

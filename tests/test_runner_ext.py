@@ -137,3 +137,53 @@ def test_switch_to_a_missing_tab_fails_clearly(page, site):
     assert not res.passed and "no open tab matches" in res.log[-1]["info"]
     only = _tabs(page, site, [{"step": "Close the tab", "op": "close_tab"}])
     assert not only.passed and "only tab" in only.log[-1]["info"]
+
+
+def _page(page, site, name, steps):
+    first = {"step": f"Open {site}/{name}", "op": "open", "value": f"{site}/{name}"}
+    return TestRunner(FakeLLM([first] + steps), wait=3).run(page, "case")
+
+
+def test_element_inside_an_iframe(page, site):
+    res = _page(page, site, "frames.html", [
+        {"step": "Type 4242 in the card number field", "op": "type", "target": "card number field", "value": "4242"},
+        {"step": "Click Pay now", "op": "click", "target": "Pay now button"},
+        {"step": "Verify Payment accepted 4242", "op": "verify_text", "value": "Payment accepted 4242"}])
+    assert res.passed, why(res)
+    code = "\n".join(res.lines)
+    assert 'frameLocator("#pay")' in code            # the script reaches into the frame
+    assert code.count("frameLocator") >= 3           # type, click, and the text check
+
+
+def test_main_page_element_still_found_next_to_frames(page, site):
+    res = _page(page, site, "frames.html", [
+        {"step": "Click Place order on main", "op": "click", "target": "Place order on main button"},
+        {"step": "Verify Main page button clicked", "op": "verify_text", "value": "Main page button clicked"}])
+    assert res.passed, why(res)
+    assert "frameLocator" not in "\n".join(res.lines)
+
+
+def test_nested_iframes(page, site):
+    res = _page(page, site, "frames.html", [
+        {"step": "Click Apply voucher", "op": "click", "target": "Apply voucher button"},
+        {"step": "Verify Voucher applied", "op": "verify_text", "value": "Voucher applied"}])
+    assert res.passed, why(res)
+    assert 'frameLocator("iframe[name=\\"ads\\"]").frameLocator(' in "\n".join(res.lines)
+
+
+def test_verify_absent_looks_in_frames_too(page, site):
+    res = _page(page, site, "frames.html", [
+        {"step": "Verify Payment accepted is not shown", "op": "verify_absent", "value": "Payment accepted"}])
+    assert res.passed, why(res)
+    res = _page(page, site, "frames.html", [
+        {"step": "Click Pay now", "op": "click", "target": "Pay now button"},
+        {"step": "Verify Payment accepted is not shown", "op": "verify_absent", "value": "Payment accepted"}])
+    assert not res.passed
+
+
+def test_shadow_dom_elements(page, site):
+    res = _page(page, site, "shadow.html", [
+        {"step": "Type a@b.co in the work email field", "op": "type", "target": "work email field", "value": "a@b.co"},
+        {"step": "Click Subscribe now", "op": "click", "target": "Subscribe now button"},
+        {"step": "Verify Subscribed a@b.co", "op": "verify_text", "value": "Subscribed a@b.co"}])
+    assert res.passed, why(res)

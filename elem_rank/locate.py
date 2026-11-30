@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .common import doc
 from . import stable as _stable
+from .frames import frame_list_async, frame_list_sync, frame_prefix, root_of, with_frame
 
 JS = (Path(__file__).parent / "extract.js").read_text()
 ARIA = {"button", "link", "textbox", "searchbox", "checkbox", "radio", "combobox", "heading", "img", "tab", "menuitem",
@@ -28,7 +29,11 @@ STABLE = ("plain", "card-scoped", "stable")
 
 
 def locator(e):
-    """A Playwright locator suggestion, most robust first."""
+    """A Playwright locator suggestion, most robust first (inside the frame_locator chain for elements in an iframe)."""
+    return with_frame(_locator(e), e.get("frame"))
+
+
+def _locator(e):
     a, name = e.get("attrs", {}), (e.get("name") or "").replace('"', '\\"')
     if a.get("testid"):
         # getByTestId only reads data-testid (Playwright's default); data-test / data-qa need a CSS attribute locator
@@ -65,9 +70,9 @@ def py_locator(e, js=None, how="plain"):
         base = f'get_by_text({_q(e["text"])}, exact=True)'
     else:
         base = f'locator({_q(e.get("css", ""))})'
-    root = "page"
+    root = frame_prefix(e.get("frame"), py=True)
     if how == "card-scoped":
-        root = f'page.locator({_q(e["card_sel"])}).filter(has_text={_q(e["card"])})'
+        root = f'{root}.locator({_q(e["card_sel"])}).filter(has_text={_q(e["card"])})'
     out = f"{root}.{base}"
     if how.startswith("positional") and js and js.endswith(")") and ".nth(" in js:
         out += js[js.rindex(".nth("):]
@@ -96,15 +101,17 @@ def _steps(page, e):
     3. positional .nth(i) among the plain matches (always unique, but breaks if the page order changes)
     Yields awaitables/values to evaluate; returns (locator string, live match count, strategy)."""
     s = locator(e)
-    loc = _base(page, e)
+    fp = frame_prefix(e.get("frame"))      # "page", or page.frameLocator(...) for an element inside an iframe
+    root = root_of(page, e)
+    loc = _base(root, e)
     n = (yield loc.count()) if loc else 0
     if n == 1:
         return s, 1, "plain"
     if e.get("card") and e.get("card_sel"):
-        scope = page.locator(e["card_sel"]).filter(has_text=e["card"])
+        scope = root.locator(e["card_sel"]).filter(has_text=e["card"])
         if (yield scope.count()) == 1 and (yield _base(scope, e).count()) == 1:
             card = e["card"].replace('"', '\\"')
-            return f'page.locator("{e["card_sel"]}").filter({{ hasText: "{card}" }})' + s[len("page"):], 1, "card-scoped"
+            return f'{fp}.locator("{e["card_sel"]}").filter({{ hasText: "{card}" }})' + s[len(fp):], 1, "card-scoped"
     if n > 1:
         k = yield loc.evaluate_all("(els, idx) => els.findIndex(x => x.getAttribute('data-er-idx') === idx)", str(e["idx"]))
         if k >= 0:
@@ -227,6 +234,29 @@ def rank_step(rk, step, docs, key):
     return _zin(st) + _zin(so), lg
 
 
+def _extract_sync(page, max_elements):
+    """The page's elements, then those of each visible iframe (tagged with their frame_locator chain)."""
+    els = page.evaluate(JS, max_elements)["elements"]
+    for fr, chain in frame_list_sync(page):
+        try:
+            more = fr.evaluate(JS, max(200, max_elements - len(els)))["elements"]
+        except Exception:  # noqa: S112 - the frame navigated away
+            continue
+        els += [dict(e, frame=chain) for e in more]
+    return els
+
+
+async def _extract_async(page, max_elements):
+    els = (await page.evaluate(JS, max_elements))["elements"]
+    for fr, chain in await frame_list_async(page):
+        try:
+            more = (await fr.evaluate(JS, max(200, max_elements - len(els))))["elements"]
+        except Exception:  # noqa: S112
+            continue
+        els += [dict(e, frame=chain) for e in more]
+    return els
+
+
 class Hits(list):
     """The shortlist (best first) plus what an agent needs to build its prompt."""
     prompt: str
@@ -309,8 +339,8 @@ class Locator:
         page = page_or_snapshot
         if inspect.iscoroutinefunction(page.evaluate):
             raise TypeError("async Playwright page: use `await locator.afind(page, step)`")
-        els = page.evaluate(JS, max_elements)["elements"]
-        _listeners_sync(page, els)
+        els = _extract_sync(page, max_elements)
+        _listeners_sync(page, [e for e in els if not e.get("frame")])
         docs = [doc(e) for e in els]
         if not els:
             return self._finish(Hits(), [], docs, True)
@@ -328,8 +358,8 @@ class Locator:
         if isinstance(page_or_snapshot, str):
             return self._snapshot(page_or_snapshot, step, max)
         page = page_or_snapshot
-        els = (await page.evaluate(JS, max_elements))["elements"]
-        await _listeners_async(page, els)
+        els = await _extract_async(page, max_elements)
+        await _listeners_async(page, [e for e in els if not e.get("frame")])
         docs = [doc(e) for e in els]
         if not els:
             return self._finish(Hits(), [], docs, True)
@@ -353,27 +383,49 @@ def to_locator(page, hit):
     """A live Playwright Locator for a find() hit (built with Playwright calls, never eval), or a Locator as is."""
     if not isinstance(hit, dict):
         return hit  # already a Locator
-    if hit.get("stable"):
-        return _stable.live(page, hit["stable"])
     e, how, js = hit["element"], hit.get("strategy", "plain"), hit.get("locator", "")
-    root = page
+    if hit.get("stable"):
+        return _stable.live(root_of(page, e), hit["stable"])
+    root = root_of(page, e)
     if how == "card-scoped":
-        root = page.locator(e["card_sel"]).filter(has_text=e["card"])
+        root = root.locator(e["card_sel"]).filter(has_text=e["card"])
     loc = _base(root, e)
     if how.startswith("positional") and ".nth(" in js:
         loc = loc.nth(int(js[js.rindex(".nth(") + 5:-1]))
     return loc
 
 
+def _with_frames(main, parts):
+    """The page's accessibility snapshot followed by the snapshot of each iframe, indented under an iframe line, so
+    a change inside a frame (a payment form, an embedded widget) is a change of the page."""
+    out = [main]
+    for chain, text in parts:
+        out.append(f"- iframe {json.dumps(chain[-1])}:")
+        out.append("\n".join("  " + ln for ln in text.splitlines()))
+    return "\n".join(out)
+
+
 def observe(page):
     """The page state to compare against after an action (sync Playwright page)."""
     from .diff import Snap
-    return Snap(page.url, page.title(), page.locator("body").aria_snapshot())
+    parts = []
+    for fr, chain in frame_list_sync(page):
+        try:
+            parts.append((chain, fr.locator("body").aria_snapshot()))
+        except Exception:  # noqa: S112 - the frame went away
+            continue
+    return Snap(page.url, page.title(), _with_frames(page.locator("body").aria_snapshot(), parts))
 
 
 async def aobserve(page):
     from .diff import Snap
-    return Snap(page.url, await page.title(), await page.locator("body").aria_snapshot())
+    parts = []
+    for fr, chain in await frame_list_async(page):
+        try:
+            parts.append((chain, await fr.locator("body").aria_snapshot()))
+        except Exception:  # noqa: S112
+            continue
+    return Snap(page.url, await page.title(), _with_frames(await page.locator("body").aria_snapshot(), parts))
 
 
 def _do(el, action, value):

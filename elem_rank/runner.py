@@ -28,6 +28,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from .frames import roots as frame_roots
 from .locate import Locator, act, to_locator
 from .stable import ORDINAL, VOLATILE, stable_for
 
@@ -362,8 +363,14 @@ class TestRunner:
         if op in ("verify_text", "verify_absent", "verify_url") and not v:
             return False, "the plan has no expected value for this check", "-"
         if op == "verify_text":
-            ok = self._until(lambda: page.get_by_text(v).filter(visible=True).count() > 0)
-            lines.append(f"await expect(page.getByText({_q(v)}).filter({{ visible: true }}).first()).toBeVisible();")
+            found = [None]
+
+            def cond():
+                found[0] = self._where(page, v)
+                return found[0] is not None
+            ok = self._until(cond)
+            where = found[0] or "page"      # "page", or page.frameLocator(...) when the text is inside an iframe
+            lines.append(f"await expect({where}.getByText({_q(v)}).filter({{ visible: true }}).first()).toBeVisible();")
             if not ok:      # text split across elements ("$360 <small>*includes tax</small>"): the page's own text
                 flat = lambda t: re.sub(r"\s+", " ", t).strip().lower()     # noqa: E731
                 try:
@@ -380,8 +387,9 @@ class TestRunner:
                 return True, "appeared after the previous action (transient message)", "-"
             return ok, "visible" if ok else f"text not visible: {v}", "-"
         if op == "verify_absent":
-            ok = self._until(lambda: page.get_by_text(v).filter(visible=True).count() == 0)
-            lines.append(f"await expect(page.getByText({_q(v)}).filter({{ visible: true }})).toHaveCount(0);")
+            ok = self._until(lambda: self._where(page, v) is None)
+            for _, where, _ in frame_roots(page):
+                lines.append(f"await expect({where}.getByText({_q(v)}).filter({{ visible: true }})).toHaveCount(0);")
             return ok, "absent" if ok else f"text still shown: {v}", "-"
         if op == "verify_url":
             ok = self._until(lambda: v in page.url)
@@ -449,6 +457,17 @@ class TestRunner:
         return True, "scrolled into view", who
 
     @staticmethod
+    def _where(page, text):
+        """The code prefix of where `text` is visible: "page", the frame_locator chain of an iframe, or None."""
+        for root, prefix, _ in frame_roots(page):
+            try:
+                if root.get_by_text(text).filter(visible=True).count() > 0:
+                    return prefix
+            except Exception:  # noqa: S112 - frame went away while looking
+                continue
+        return None
+
+    @staticmethod
     def _settle_short(page):
         try:
             page.wait_for_load_state("networkidle", timeout=3000)
@@ -511,8 +530,8 @@ class TestRunner:
             return True, f"waited {secs:g} s", "-"
         if not v:
             return False, "the plan has no time or text to wait for", "-"
-        ok = self._until(lambda: page.get_by_text(v).filter(visible=True).count() > 0, limit=self.wait_text)
-        lines.append(f"await expect(page.getByText({_q(v)}).filter({{ visible: true }}).first())"
+        ok = self._until(lambda: self._where(page, v) is not None, limit=self.wait_text)
+        lines.append(f"await expect({self._where(page, v) or 'page'}.getByText({_q(v)}).filter({{ visible: true }}).first())"
                      ".toBeVisible({ timeout: " + str(int(self.wait_text * 1000)) + " });")
         return ok, "appeared" if ok else f"text did not appear within {self.wait_text:g} s: {v}", "-"
 
