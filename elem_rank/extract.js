@@ -21,11 +21,15 @@
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return false;
     const cs = getComputedStyle(el);
-    return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity || '1') > 0.05;
+    if (cs.visibility === 'hidden' || cs.display === 'none') return false;
+    // a styled checkbox / radio / switch is often an invisible input laid over its label: Playwright still clicks it
+    if (el.matches && el.matches('input[type=checkbox],input[type=radio]')) return true;
+    return parseFloat(cs.opacity || '1') > 0.05;
   };
   const role = (el) => {
     const r = el.getAttribute('role');
     if (r) return r.split(' ')[0];
+    if (el.isContentEditable && (el.getAttribute('contenteditable') === '' || el.getAttribute('contenteditable') === 'true' || el.tagName === 'BODY')) return 'textbox';   // rich-text editors
     if (el.tagName === 'INPUT') return INPUT_ROLE[(el.type || 'text').toLowerCase()] || 'textbox';
     if (el.tagName === 'A' && !el.hasAttribute('href')) return 'generic';
     return IMPLICIT[el.tagName] || 'generic';
@@ -129,7 +133,7 @@
       text: clean(el.innerText || el.textContent, 200),
       attrs: {id: a('id'), name: a('name'), type: a('type'), placeholder: a('placeholder'), aria_label: a('aria-label'),
               title: a('title'), alt: a('alt'), value: ['button', 'submit', 'reset'].includes((el.type || '').toLowerCase()) ? a('value') : '',
-              href, testid: a('data-testid') || a('data-test') || a('data-qa'), testid_attr: ['data-testid', 'data-test', 'data-qa'].find(k => a(k)) || '', cls: clean((el.getAttribute('class') || '').split(/\s+/).slice(0, 4).join(' '), 80)},
+              href, testid: a('data-testid') || a('data-test') || a('data-qa'), testid_attr: ['data-testid', 'data-test', 'data-qa'].find(k => a(k)) || '', ce: (el.isContentEditable && role(el) === 'textbox' && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') ? '1' : '', cls: clean((el.getAttribute('class') || '').split(/\s+/).slice(0, 4).join(' '), 80)},
       icon: (el.innerText || '').trim() ? '' : iconOf(el), row: rowOf(el),
       near: prevText(el), heading: sectionHeading(el), landmark: landmark(el),
       box: [Math.round(r.x), Math.round(r.y + scrollY), Math.round(r.width), Math.round(r.height)],
@@ -152,7 +156,7 @@
   // "Add to cart", "Details"), each gets the title of its own card: the largest ancestor that still contains only
   // that one copy. Title = its first heading, else a title/name-like class, else its first meaningful text.
   const groups = new Map();
-  out.forEach((e, i) => { const k = e.role + '|' + (e.name || '').toLowerCase(); if (e.name) (groups.get(k) || groups.set(k, []).get(k)).push(i); });
+  out.forEach((e, i) => { const k = e.role + '|' + (e.name || '').toLowerCase(); if (e.name || /^(checkbox|radio|switch)$/.test(e.role)) (groups.get(k) || groups.set(k, []).get(k)).push(i); });
   const cardTitle = (box, el) => {
     const own = (el.innerText || '').trim();
     const pick = (q) => [...box.querySelectorAll(q)].filter(n => !el.contains(n) && !n.contains(el))

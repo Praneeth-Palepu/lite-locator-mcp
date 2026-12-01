@@ -41,6 +41,8 @@ def _locator(e):
         if attr == "data-testid":
             return f'page.getByTestId("{a["testid"]}")'
         return f"page.locator('[{attr}=\"{a['testid']}\"]')"
+    if a.get("ce") and e.get("css"):      # a rich-text editor (contenteditable) is not a "textbox" to Playwright's roles
+        return f'page.locator("{e["css"]}")'
     if e.get("role") in ARIA and name and len(name) <= 80:
         return f'page.getByRole("{e["role"]}", {{ name: "{name}", exact: true }})'
     if a.get("placeholder"):
@@ -62,6 +64,8 @@ def py_locator(e, js=None, how="plain"):
         attr = a.get("testid_attr") or "data-testid"
         css = "[" + attr + "=" + _q(a["testid"]) + "]"
         base = f'get_by_test_id({_q(a["testid"])})' if attr == "data-testid" else f"locator({_q(css)})"
+    elif a.get("ce") and e.get("css"):
+        base = f'locator({_q(e["css"])})'
     elif e.get("role") in ARIA and name and len(name) <= 80:
         base = f'get_by_role({_q(e["role"])}, name={_q(name)}, exact=True)'
     elif a.get("placeholder"):
@@ -85,6 +89,8 @@ def _base(root, e):
     if a.get("testid"):
         attr = a.get("testid_attr") or "data-testid"
         return root.get_by_test_id(a["testid"]) if attr == "data-testid" else root.locator(f'[{attr}="{a["testid"]}"]')
+    if a.get("ce") and e.get("css"):
+        return root.locator(e["css"])
     if e.get("role") in ARIA and name and len(name) <= 80:
         return root.get_by_role(e["role"], name=name, exact=True)
     if a.get("placeholder"):
@@ -289,13 +295,22 @@ class Locator:
         pos = ordinal_of(step)
         if pos is None:
             return top
-        groups = {}
-        for i, e in enumerate(els):
-            key = slot(e)
-            if key is not None and e.get("name"):
-                groups.setdefault(key, []).append(i)
-        groups = {k: v for k, v in groups.items() if len({els[i]["name"] for i in v}) == len(v)}  # distinct items
-        i = pick_ordinal(groups, pos)
+        chrome = {"aside", "nav", "header", "footer", "navigation", "banner", "contentinfo", "complementary"}
+
+        def grouped(skip):
+            groups = {}
+            for i, e in enumerate(els):
+                key = slot(e)
+                if key is not None and e.get("name") and not (skip and e.get("landmark") in chrome):
+                    groups.setdefault(key, []).append(i)
+            ident = lambda i: (els[i]["name"], (els[i].get("attrs") or {}).get("href", ""))     # noqa: E731
+            return {k: v for k, v in groups.items() if len({ident(i) for i in v}) == len(v)}  # distinct items
+        # "the first book": the main list, not the sidebar's category links or a menu (they are often longer)
+        i = pick_ordinal(grouped(True), pos)
+        if i is None:
+            i = pick_ordinal(grouped(False), pos)
+        if i is not None:
+            els[i]["_ord"] = True       # picked by position: the runner needs no second opinion
         return top if i is None else [i] + [j for j in top if j != i][: max(len(top) - 1, 1)]
 
     def _snapshot(self, text, step, cap, details=None):
@@ -414,7 +429,11 @@ def observe(page):
             parts.append((chain, fr.locator("body").aria_snapshot()))
         except Exception:  # noqa: S112 - the frame went away
             continue
-    return Snap(page.url, page.title(), _with_frames(page.locator("body").aria_snapshot(), parts))
+    try:
+        main = page.locator("body").aria_snapshot(timeout=3000)
+    except Exception:      # a frameset page has no body: its frames are the page
+        main = ""
+    return Snap(page.url, page.title(), _with_frames(main, parts))
 
 
 async def aobserve(page):
@@ -425,7 +444,11 @@ async def aobserve(page):
             parts.append((chain, await fr.locator("body").aria_snapshot()))
         except Exception:  # noqa: S112
             continue
-    return Snap(page.url, await page.title(), _with_frames(await page.locator("body").aria_snapshot(), parts))
+    try:
+        main = await page.locator("body").aria_snapshot(timeout=3000)
+    except Exception:      # a frameset page has no body: its frames are the page
+        main = ""
+    return Snap(page.url, await page.title(), _with_frames(main, parts))
 
 
 _OPTS_JS = "e => e.options ? [...e.options].map(o => [(o.label || o.text || '').trim(), o.value]) : null"

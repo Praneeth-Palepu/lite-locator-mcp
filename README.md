@@ -111,6 +111,13 @@ code, and a value mismatch is shown to the LLM before the step fails; values com
 the model's copy of it. Step types: open, click, type, type_keys, select, check, uncheck, press, back, hover, scroll, upload, drag, wait,
 switch_tab, close_tab, save, and the checks verify text / absent / URL / value / count.
 
+More general on real sites (0.2.4): checked on 8 real sites by replaying every exported script in plain Playwright.
+Bookshop, to-do app, practice site and Python docs passed 12 of 12 runs (0.2.3: 1 of 7); on four unseen sites a data
+table and frames / alerts / windows passed 6 of 6, Spanish docs 2 of 3, and a vague hotel-booking flow 0 of 3 (it fails
+honestly: a planner-guessed expectation the page does not show now fails instead of being skipped). New: `dblclick`,
+checkbox and dropdown state checks, styled / unnamed checkboxes, rich-text editors, framesets, loosened locators when
+icon glyphs change a name. Known limits: English-only word lists, Chromium only, vague multi-page flows.
+
 Healing and vague cases (0.2.3): the runner heals itself with a budget, not an agent loop. A wrong click that changed the
 page is undone (`backtrack=1`, the last 3 clicks are checkpoints), an element behind a collapsed menu is reached with
 one reasoning call (the planner model), and `replan=2` rewrites the rest of the case from the current page. Pass

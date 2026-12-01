@@ -2,6 +2,31 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## 0.2.4 (2026-12-01)
+**What:** `TestRunner` is more general: found by running 8 real sites (bookshop, to-do app, a practice site, Python docs
+in English and Spanish, a data table, frames / alerts / new windows, a hotel booking site) with Gemini 3.5 Flash and
+replaying every exported script in plain Playwright. No API change.
+- Script quality: a locator whose exact name differs from the one Playwright computes (icon glyphs) is loosened, then the
+  CSS path; no waits on multi-line containers (they never matched in Playwright); `dblclick` op; checkbox / radio state
+  (`verify_value` "checked") and a dropdown's selected option are read from the control; counts of look-alike items
+  ("book items") and of "Delete buttons".
+- Finding elements: invisible styled checkboxes / radios are found, and unnamed ones are told apart by their list item;
+  rich-text editors (contenteditable, also inside iframes) can be typed into; framesets (`<frame>`) work; "the first X"
+  skips sidebar / menu links and trusts the list's position; "the All filter" matches the link "All"; a link styled as a
+  button is accepted for "button"; unlabelled fields are named by the text next to them; the page's own field is
+  preferred over the header search box; the planner's own target ("Submit button") is used when the sentence ranks only
+  fields.
+- Honesty: text that only appears in a removed line is not proof it is shown; a planner-guessed expectation the page
+  does not show is judged by one short model call over the page text and fails if the page lacks it; a drag that changes
+  nothing fails; a click that only toggled something is not accepted for an unrelated step.
+- Robustness: a step is retried once when the page navigates under it ("execution context destroyed").
+**Checked:** 6 new tests (`tests/test_runner_real.py`); full suite 189+ passed; real-site bench (Gemini 3.5 Flash,
+3 runs each): bookshop 3/3, to-do 3/3, practice site 3/3, Python docs 3/3 (published 0.2.3: 1 of 7 on the same
+cases); unseen sites: data table 3/3, frames 3/3, Spanish docs 2/3, hotel booking 0/3.
+**Known limits:** vague multi-page flows (hotel booking) still fail, now honestly; word lists (kind words, action
+verbs, submit words) are English only; only Chromium tested; closed shadow roots, unreachable cross-origin frames and
+loops in the script are not covered; the planner varies from run to run.
+
 ## 0.2.3 (2026-11-30)
 **What:** `TestRunner` recovers from wrong clicks and vague cases, so more cases end as a working script. Found by
 running a vague 10-step shopping case and a 7-step Wikipedia case with a local 4B model and with Gemini 3.5 Flash.

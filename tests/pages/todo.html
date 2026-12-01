@@ -1,0 +1,18 @@
+<!doctype html><title>Todos</title>
+<style>input.toggle{opacity:0;position:absolute;left:0;top:0;width:30px;height:30px} li{position:relative;padding-left:40px;height:32px}
+li .del{display:none} li:hover .del{display:inline}</style>
+<h1>todos</h1><input id="new" placeholder="What needs to be done?">
+<ul id="list"></ul>
+<footer><span id="count">0 items left</span> <a href="todo.html#/">All</a> <a href="todo.html#/active">Active</a></footer>
+<script>
+const ul=document.getElementById('list');
+function count(){document.getElementById('count').textContent=ul.querySelectorAll('input:not(:checked)').length+' items left'}
+function add(t){const li=document.createElement('li');li.innerHTML='<input type=checkbox class=toggle><label></label> <button class=del>x</button>';
+ const lab=li.querySelector('label');lab.textContent=t;
+ li.querySelector('.toggle').onchange=count;
+ li.querySelector('.del').onclick=()=>{li.remove();count()};
+ lab.ondblclick=()=>{const i=document.createElement('input');i.setAttribute('aria-label','Edit todo');i.value=lab.textContent;lab.replaceWith(i);i.focus();
+  i.onkeydown=e=>{if(e.key==='Enter'){lab.textContent=i.value;i.replaceWith(lab)}}};
+ ul.appendChild(li);count()}
+document.getElementById('new').onkeydown=e=>{if(e.key==='Enter'&&e.target.value){add(e.target.value);e.target.value=''}};
+</script>

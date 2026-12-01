@@ -3,16 +3,16 @@ through Playwright's frame_locator chain, outermost frame first."""
 import json
 
 MAX_FRAMES = 8
-FRAME_INFO_JS = """e => ({id: e.id || '', name: e.getAttribute('name') || '',
-  idx: [...e.ownerDocument.querySelectorAll('iframe,frame')].indexOf(e)})"""
+FRAME_INFO_JS = """e => ({id: e.id || '', name: e.getAttribute('name') || '', tag: e.tagName.toLowerCase(),
+  idx: [...e.ownerDocument.querySelectorAll(e.tagName)].indexOf(e)})"""
 
 
 def _selector(info):
     if info["id"].replace("-", "").replace("_", "").isalnum() and not info["id"][0].isdigit():
         return "#" + info["id"]
     if info["name"]:
-        return f'iframe[name={json.dumps(info["name"])}]'
-    return f"iframe >> nth={max(info['idx'], 0)}"
+        return f'{info.get("tag", "iframe")}[name={json.dumps(info["name"])}]'
+    return f"{info.get('tag', 'iframe')} >> nth={max(info['idx'], 0)}"
 
 
 def frame_prefix(chain, py=False):

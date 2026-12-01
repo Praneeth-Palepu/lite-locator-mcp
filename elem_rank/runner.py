@@ -34,7 +34,7 @@ from .locate import _OPTS_JS, Locator, _match_option, act, to_locator
 from .stable import ORDINAL, VOLATILE, stable_for
 
 PLAN = """Convert the manual test case into JSON steps for a test runner. Ops:
-open(value=url) | click(target) | type(target, value) |
+open(value=url) | click(target) | dblclick(target) = double click (edit in place) | type(target, value) |
 select(target, value=option text, its value or its position such as 2nd; custom dropdowns too) | check(target) |
 uncheck(target) | press(value=key, e.g. Enter, Tab) | back | verify_text(value=text that must be visible) |
 verify_absent(value=text that must not be shown) | verify_url(value=part of the URL) |
@@ -61,6 +61,12 @@ several things becomes several steps, with nothing left out:
 - "Send the message M" or "submit the form" = type each field, then click the send / submit button
 - "Go to checkout" = click the cart link, then click the checkout / place order button
 - "any" / "some" item (no name given) = the first one listed
+- a position word (first, second, last) stays in the target of the step it applies to: "start booking the first room"
+  = click "Book now button of the first room"
+- "mark / tick / complete an item as done" = check its checkbox: target "checkbox of <item>"; "delete / remove an
+  item" with a delete icon = hover the item if the icon only shows on hover, then click its delete button
+- "go to the next / previous page" = click the pagination link; "verify X is shown" = verify_text with the exact text
+  the page shows, never a descriptive phrase such as "a description" or "the price" (use verify_count or skip it)
 Use open only with a full URL; going to a page by its link ("open the cart") is a click.
 Example (made-up values; take every real value from the test case, never from this example):
 {"steps": [{"step": "Type blue widget in the search box", "op": "type", "target": "search box", "value": "blue widget"},
@@ -128,6 +134,12 @@ writes it: Deutsch for German, a bag icon's label for the cart), or - when it is
 NAMES = r"\b(?:[A-Z][\w-]*|(?!\d+(?:st|nd|rd|th)\b)(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]+)"
 ANY = re.compile(r"\b(?:any|some|a random|whichever)\b(?! of the following)", re.I)
 
+# words that say what kind of control it is, not what it is called ("the All filter" = the link "All")
+KIND_WORDS = {"button", "link", "the", "a", "an", "filter", "tab", "option", "menu", "item", "icon", "checkbox", "radio",
+              "toggle", "switch", "label", "field", "control", "dropdown", "nav", "navigation"}
+# verbs a test case uses for pressing a button whose label may differ ("send the form" = the Submit button)
+ACTION_VERBS = {"send", "submit", "book", "reserve", "buy", "order", "pay", "confirm", "save", "continue", "apply",
+                "proceed", "finish", "complete", "search", "register", "create", "join", "login", "log", "sign"}
 NOT_CLICKABLE = {"label", "checkbox", "radio", "switch", "textbox", "searchbox", "combobox", "spinbutton", "slider"}
 FIT = {"type": {"textbox", "searchbox", "spinbutton", "combobox"}, "select": {"combobox", "listbox"},
        "check": {"checkbox", "radio", "switch"}, "uncheck": {"checkbox", "switch"}}
@@ -148,7 +160,7 @@ MARKS_JS = """() => { const out = {}, seen = new Set(), ATTRS = ['data-test', 'd
     if (!k || (k === 'id' && !/^[A-Za-z][\\w-]*$/.test(e.id))) continue;
     const key = k + '=' + e.getAttribute(k);
     if (seen.has(key)) { delete out[key]; continue; } seen.add(key);
-    const t = (e.innerText || '').trim(); if (t.length && t.length <= 40 && e.offsetParent !== null) out[key] = t;
+    const t = (e.innerText || '').trim(); if (t.length && t.length <= 40 && !e.children.length && e.offsetParent !== null) out[key] = t;
     if (seen.size > 400) break; }
   return out }"""
 TITLE_JS = """e => { const x = e.querySelector('h1,h2,h3,h4,h5,h6');
@@ -159,7 +171,15 @@ TITLE_JS = """e => { const x = e.querySelector('h1,h2,h3,h4,h5,h6');
 def _own(doc):
     """The element's own description, without the words of its surroundings ("near: Sign in"): a cart badge that sits
     next to the Sign in link is not the Sign in link."""
-    return re.split(r" \| (?:near|section|in|card): ", doc)[0].lower()
+    own = re.split(r" \| (?:near|section|in|card): ", doc)[0].lower()
+    card = re.search(r" \| card: ([^|]*)", doc)
+    if card and not re.sub(r"^\[\w+\]\s*", "", own).split(" | ")[0].strip():
+        own += " " + card[1].lower()      # an unnamed checkbox / icon button is known by the item it belongs to
+    near = re.search(r" \| near: ([^|]*)", doc)
+    if near and re.match(r"\[(?:textbox|searchbox|combobox|spinbutton|checkbox|radio)", own):
+        if not re.sub(r"^\[\w+\]\s*", "", own).split(" | ")[0].strip():
+            own += " " + near[1].lower()      # an unlabelled field is known by the text next to it
+    return own
 
 
 def _name(doc):
@@ -268,6 +288,7 @@ class TestRunner:
         self.replan, self.settle, self.backtrack, self.base_url = replan, settle, backtrack, base_url
         self.action_timeout, self.validate, self._validating = action_timeout, validate, False
         self._last_nav, self._avoid_for, self._avoid, self.unverified = None, {}, [], []
+        self.case_text = ""
         self._case, self.events, self.assumed, self._form_on = "", [], [], False
         self.llm, self.loc, self.margin, self.strict, self.wait = llm, locator or Locator(), margin, strict, wait
         self.planner, self.usage, self.last_change, self.dialogs = planner or llm, {}, "", []
@@ -322,6 +343,8 @@ class TestRunner:
                 s["value"] = str(s["value"])        # {"op": "verify_count", "value": 3}
             text = s.get("step", "")
             src = text if text and text in case else case    # the model's own wording: check values against the case
+            if s.get("op") == "dblclick":
+                s["op"], s["double"] = "click", True
             if s.get("op") == "open" and not re.search(r"https?://", str(s.get("value") or "") + text):
                 if self.base_url and s is steps[0]:         # "go to the shop": the site the runner was given
                     s["value"] = self.base_url
@@ -346,6 +369,10 @@ class TestRunner:
                     s["value"] = quoted[1]
                 elif v.lower() not in src.lower():
                     s["value"] = quoted[1] if quoted else _respan(v, src)
+            w = s.get("value")
+            if (s.get("op") == "verify_text" and isinstance(w, str) and not VAR.search(w) and not s.get("invented")
+                    and re.sub(r"\s+", " ", w).strip().lower() not in re.sub(r"\s+", " ", case + " " + text).lower()):
+                s["invented"] = "text"      # a text the test case never mentions: the planner's guess, not an expectation
         verbs = {"click": "Click", "type": "Type in", "select": "Select in", "check": "Check", "uncheck": "Uncheck",
                  "verify_value": "Check the value of"}
         shared = {t for t in (s.get("step") for s in steps) if sum(x.get("step") == t for x in steps) > 1}
@@ -403,19 +430,36 @@ class TestRunner:
         if self._avoid:     # backtracking: the first choice led to the wrong page, so choose among the others
             exclude = list(exclude) + self._avoid
             note = note or "The first choice for this step led to the wrong page; choose another element.\n"
-        hits = [h for h in self.loc.find(page, s.get("query") or s["step"], max=25 if wide else 8)
+        q = s.get("query") or s["step"]
+        if op in ("check", "uncheck") and not re.search(r"check ?box|radio|switch|toggle", q, re.I):
+            q += " checkbox"       # the step says "mark as done": the control is a checkbox the words don't name
+        hits = [h for h in self.loc.find(page, q, max=25 if wide or op in FIT else 8)
                 if h["locator"] not in exclude]
-        if op == "click" and re.search(r"\b(?:link|button)\b", s.get("target") or "", re.I):
+        kind = re.search(r"\b(link|button)\b", s.get("target") or "", re.I)
+        if op == "click" and kind and not any(h["role"] == kind[1].lower() for h in hits):
+            # the sentence ("Send the contact form") ranks fields; the planner's own target ("Submit button") finds the button
+            seen = {h["locator"] for h in hits}
+            hits = [h for h in self.loc.find(page, s["target"], max=8)
+                    if h["locator"] not in exclude and h["locator"] not in seen and h["role"] == kind[1].lower()] + hits
+        if op == "click" and kind:
             keep = [h for h in hits if h["role"] not in NOT_CLICKABLE]     # "product link" is not a filter checkbox
             hits = keep or hits
             if re.search(r"\bbutton\b", s.get("target") or "", re.I):
                 # "Languages button" is not the article link "programming languages": a link answers to "button" only
                 # when its own name is the target's name
                 core = re.sub(r"\b(?:the|button)\b", "", (s.get("target") or "").lower()).split()
-                hits = [h for h in hits if h["role"] != "link" or _name(h["doc"]).split() == core]
+                hits = [h for h in hits if h["role"] != "link" or _name(h["doc"]).split() == core
+                        or re.search(r"\b(?:btn|button)\b", ((h.get("element") or {}).get("attrs") or {}).get("cls", ""))]
                 if not hits:
                     return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
-        if op == "click" and self._form_on and not note and hits:
+        if op == "click" and len(hits) > 1 and not re.search(
+                r"check|tick|toggle|select|mark|choose|enable|disable|radio|switch|accept|agree|consent|remember|terms|"
+                r"subscribe|newsletter|opt\b|policy|notify|keep me|^.{0,3}$", (s.get("query") or s["step"]), re.I):
+            keep = [h for h in hits if h["role"] not in ("checkbox", "radio", "switch")]
+            hits = keep or hits        # "click the All filter" is not the toggle-all checkbox
+        if op == "click" and self._form_on and not note and hits and re.search(
+                r"submit|sign|log ?in|send|continue|next|save|add|register|create|confirm|order|place|pay|search|go\b|"
+                r"apply|update|proceed|checkout|book|finish|done|ok\b", (s.get("query") or s["step"]), re.I):
             # fields were just filled in a form: "Sign in" / "Submit" then means that form's button, not a link elsewhere
             inside = [h for h in hits if self._in_form(page, h)]
             if not self._in_form(page, hits[0]):    # the shortlist may not hold the form's own button: look for it
@@ -427,10 +471,25 @@ class TestRunner:
                 note = "The fields just filled are in a form; a step like this usually submits that form.\n"
         if op in FIT:   # typing needs a text box, check a checkbox …: only elements that can take the action
             hits = [h for h in hits if h["role"] in FIT[op]]
+        if op in ("type", "type_keys") and len(hits) > 1 and not re.search(r"header|navbar|site|top|menu", s["step"], re.I):
+            chrome = ("header", "banner", "nav", "navigation")      # the page's own field before the site-wide search box
+            def top(h):
+                e = h.get("element") or {}
+                return e.get("landmark") in chrome or (e.get("box") or [0, 999])[1] < 90      # in the page's header strip
+            ordered = [h for h in hits if not top(h)] + [h for h in hits if top(h)]
+            if ordered != hits and not note:
+                note = ("One candidate is the site-wide field in the page header; unless the step names it, choose the "
+                        "field that belongs to the page content.\n")
+            hits = ordered
         if not hits:
             return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
         # a named thing to act on ("Claw Hammer", "XJ-200"); for checks the name is the expected value, not the element
         names = re.findall(NAMES, s.get("target") or "") if op in ACTION else []
+        names = [n for n in names if n.lower() not in ACTION_VERBS]     # "Send" / "Book" / "Submit": what the step does
+        if ORDINAL.search(s.get("query") or s["step"]):
+            names = []      # "the first book in the Mystery category": a position in a list, not a name to find
+            if hits and (hits[0].get("element") or {}).get("_ord") and not note:
+                return hits[0], "library"       # the list's nth item, picked by position: no question to ask
         if names and not note and not any(all(n.lower() in _own(h["doc"]) for n in names) for h in hits):
             # it is not on the page (yet): wait / open something first, don't guess
             return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
@@ -456,7 +515,37 @@ class TestRunner:
         """(JavaScript locator for the script, live Locator): stable when the recorded one is volatile or positional."""
         lv = to_locator(page, hit)
         js, _, stable = stable_for(page, lv, hit["locator"], step)
-        return js, stable or lv
+        loc = stable or lv
+        try:
+            gone = loc.count() == 0
+        except Exception:
+            gone = False
+        if gone:      # the exact name Playwright computes differs (icon glyphs, hidden text): loosen, then the css path
+            alt = self._loosen(page, hit)
+            if alt:
+                return alt
+        return js, loc
+
+    @staticmethod
+    def _loosen(page, hit):
+        """(JavaScript locator, live Locator) that still finds the element when the exact role+name does not."""
+        e = hit.get("element") or {}
+        if e.get("frame"):
+            return None
+        tries = []
+        if e.get("role") and e.get("name"):
+            nm = e["name"].strip()
+            tries.append((f'page.getByRole({_q(e["role"])}, {{ name: {_q(nm)} }})',
+                          page.get_by_role(e["role"], name=nm)))
+        if e.get("css"):
+            tries.append((f'page.locator({_q(e["css"])})', page.locator(e["css"])))
+        for js, lv in tries:
+            try:
+                if lv.count() == 1:
+                    return js, lv
+            except Exception:  # noqa: S112 - unusable locator: try the next
+                continue
+        return None
 
     # ---------- running ----------
     def _until(self, cond, limit=None):
@@ -529,6 +618,13 @@ class TestRunner:
                 lines.append(f"// the test case gives no expected value; {str(v)!r} was read from the page "
                              "when this was generated")
                 self.assumed.append(s.get("step"))
+            elif s.get("invented") == "text":
+                verdict = self._judge(page, s.get("step") or str(v))
+                lines.append(f"// judged by the model, not asserted: {s.get('step')}")
+                self.unverified.append(s.get("step"))
+                if verdict:
+                    return True, f"the page text shows it (judged: the plan's wording {v!r} is not on the page)", "-"
+                return False, f"the page does not show what the step expects (the plan guessed {v!r}, not on the page)", "-"
             else:
                 lines.append(f"// not checked: {s.get('step')} (the test case gives no expected value)")
                 self.unverified.append(s.get("step"))
@@ -559,10 +655,23 @@ class TestRunner:
                 if ok:
                     lines[-1] = f"await expect(page.locator('body')).toContainText({_q(v)});"
                     return True, "visible (across elements)", "-"
+            if not ok and not re.search(r"\d", v):
+                m = re.fullmatch(r"(?:a|an|the|some|any)\s+([A-Za-z][\w -]{2,30})", v.strip(), re.I)
+                if m and not re.search(r"[\"“'‘]\s*" + re.escape(v.strip()), self.case_text):   # not quoted: a kind of content
+                    word = m[1].strip()
+                    try:
+                        ok = word.lower() in page.locator("body").inner_text().lower()
+                    except Exception:
+                        ok = False
+                    if ok:
+                        lines[-1] = f"await expect(page.locator('body')).toContainText(new RegExp({_q(word)}, 'i'));"
+                        self.assumed.append(s.get("step"))
+                        return True, f"the page has {word!r} (the step names a kind of content, not exact text)", "-"
             if not ok and any(v.lower() in m.lower() for m in self.dialogs):   # a browser popup said it
                 lines[-1] = f"await expect.poll(() => dialogs.join(' | ')).toContain({_q(v)});"
                 return True, "shown in a browser popup", "-"
-            if not ok and v.lower() in self.last_change.lower():   # a toast that already faded: the action showed it
+            added = "\n".join(ln for ln in self.last_change.splitlines() if not ln.startswith("- "))
+            if not ok and v.lower() in added.lower():   # a toast that already faded: the action showed it (not a removal)
                 return True, "appeared after the previous action (transient message)", "-"
             return ok, "visible" if ok else f"text not visible: {v}", "-"
         if op == "verify_absent":
@@ -643,7 +752,8 @@ class TestRunner:
                 reqs.append(r.url) if r.resource_type in ("xhr", "fetch", "document") else None)
             page.on("request", on_req)
             try:    # alerts / confirms are accepted, like a user would
-                res = act(page, lv, action, v, wait_max=self.settle, dialog="accept")
+                res = act(page, lv, "dblclick" if s.get("double") and action == "click" else action, v,
+                          wait_max=self.settle, dialog="accept")
             except Exception as e:
                 if "context was destroyed" not in str(e) and "navigation" not in str(e).lower():
                     raise
@@ -676,6 +786,8 @@ class TestRunner:
                 elif quiet_ok:      # accepted without proof: if a later step fails, it may be the one to redo
                     self._last_nav = dict(url=url0, lines=n0, locator=hit["locator"], quiet=True)
                 code = f"await {js}{CODE[action].format(v=_q(v))};"
+                if s.get("double") and action == "click":
+                    code = code.replace(".click()", ".dblclick()")
                 if action == "select":      # by label, value or position: whichever matched
                     k, val = next(iter(kw.items()))
                     code = f"await {js}.selectOption({{ {k}: {val if k == 'index' else _q(val)} }});"
@@ -781,7 +893,7 @@ class TestRunner:
             return True
         if hit["role"] not in ("button", "link", "tab", "menuitem", "checkbox", "radio", "switch", "option"):
             return False        # a paragraph or heading "clicked" with no effect is a wrong pick, not a quiet button
-        words = [w for w in re.findall(r"\w+", (s.get("target") or "").lower()) if w not in ("button", "link", "the")]
+        words = [w for w in re.findall(r"\w+", (s.get("target") or "").lower()) if w not in KIND_WORDS]
         return all(w in _own(hit["doc"]) for w in words) if words else who == "library"
 
     BACK_DEPTH = 3      # how many of the latest page-changing clicks backtracking may consider
@@ -906,8 +1018,17 @@ class TestRunner:
             return False, "source or drop target not found", who if not src else who2
         js1, l1 = self.code_loc(page, src, s["step"])
         js2, l2 = self.code_loc(page, dst, s["step"])
+        try:
+            before = page.locator("body").inner_text(timeout=2000)
+        except Exception:
+            before = None
         l1.drag_to(l2)
         self._settle_short(page)
+        try:
+            if before is not None and page.locator("body").inner_text(timeout=2000) == before:
+                return False, f"the drag changed nothing on the page ({src['doc'][:40]} onto {dst['doc'][:40]})", who
+        except Exception:  # noqa: S110 - the page moved on: that is a change
+            pass
         self.last_change = f"Dragged {src['doc'][:60]} onto {dst['doc'][:60]}"
         lines.append(f"await {js1}.dragTo({js2});")
         return True, self.last_change, who if who == who2 else "llm"
@@ -929,6 +1050,41 @@ class TestRunner:
                      ".toBeVisible({ timeout: " + str(int(self.wait_text * 1000)) + " });")
         return ok, "appeared" if ok else f"text did not appear within {self.wait_text:g} s: {v}", "-"
 
+    def _judge(self, page, expectation):
+        """One short model call: does the page's text show what the step expects? Used when the test case gives no
+        exact text and the plan's guess is not on the page (a confirmation that is worded differently)."""
+        try:
+            body = re.sub(r"\s+", " ", page.locator("body").inner_text(timeout=3000)).strip()[:3500]
+        except Exception:
+            return False
+        ans = self.ask("Page text:\n" + body + "\n\nExpected by the test: " + expectation +
+                       "\nDoes the page text show that this holds right now? Answer YES or NO only.", "choose")
+        return ans.strip().lower().startswith("yes")
+
+    @staticmethod
+    def _item_group(page, key):
+        """CSS of the largest group of look-alike items (cards, list items, rows) in the page's main content, for
+        counts of things the page has no role for. Navigation, header, footer and sidebars are left out."""
+        try:
+            return page.evaluate("""(key) => {
+              const skip = 'nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],form';
+              const seen = new Map();
+              for (const e of document.querySelectorAll('article,li,tr,[class*=card],[class*=item],[class*=pod],[class*=product]')) {
+                if (e.closest(skip) || !e.getBoundingClientRect().height || !e.querySelector('a,button,h1,h2,h3,h4,img')) continue;
+                const cls = [...e.classList].filter(c => /^[A-Za-z_][\\w-]*$/.test(c)).slice(0, 2).map(c => '.' + c).join('');
+                const k = e.tagName.toLowerCase() + cls;
+                const o = seen.get(k) || {n: 0, hit: 0};
+                o.n++;
+                if (key && k.toLowerCase().includes(key.replace(/\\s+/g, '').slice(0, 5))) o.hit++;
+                seen.set(k, o);
+              }
+              let best = null;
+              for (const [k, o] of seen) if (o.n >= 2 && (!best || (o.hit > 0) > (best[1].hit > 0) || ((o.hit > 0) === (best[1].hit > 0) && o.n > best[1].n))) best = [k, o];
+              return best ? best[0] : null;
+            }""", key)
+        except Exception:
+            return None
+
     def _op_verify_count(self, page, s, v, lines):
         """verify_count(target, value): how many visible elements there are. target is a kind of element (rows, links,
         buttons, headings, images, checkboxes, options, tabs, list items, cells) or a text; value is N, "at least N"
@@ -940,10 +1096,18 @@ class TestRunner:
         t = (s.get("target") or "").strip()
         key = re.sub(r"\b(the|all|visible|shown|listed|of|number)\b", " ", t, flags=re.I).strip().lower()
         key = re.sub(r"(?<=\w)(es|s)$", "", key) if key not in COUNT_ROLES else key
+        words = key.split()
         if key in COUNT_ROLES:
             sel, code = page.get_by_role(COUNT_ROLES[key]), f"page.getByRole({_q(COUNT_ROLES[key])})"
+        elif len(words) > 1 and words[-1] in COUNT_ROLES:      # "Delete buttons", "product links": role + name
+            nm, rl = " ".join(words[:-1]), COUNT_ROLES[words[-1]]
+            sel, code = page.get_by_role(rl, name=nm), f"page.getByRole({_q(rl)}, {{ name: {_q(nm)} }})"
         else:
             sel, code = page.get_by_text(t), f"page.getByText({_q(t)})"
+        if key not in COUNT_ROLES and sel.filter(visible=True).count() == 0:
+            css = self._item_group(page, key)      # "book items", "products": the page's main repeated item
+            if css:
+                sel, code = page.locator(css), f"page.locator({_q(css)})"
         ok_of = {"=": lambda c: c == n, "at least": lambda c: c >= n, ">=": lambda c: c >= n,
                  "at most": lambda c: c <= n, "<=": lambda c: c <= n, ">": lambda c: c > n, "<": lambda c: c < n}[rel]
         got = [0]
@@ -1116,8 +1280,18 @@ class TestRunner:
             where = found[0]
         optional = bool(s.get("optional"))
         body = lines if not (where or optional) else []
+        n = len(body)
         try:
-            ok, info, who = self.step(page, s, body)
+            try:
+                ok, info, who = self.step(page, s, body)
+            except Exception as e:
+                if "context was destroyed" not in str(e):
+                    raise
+                # the page navigated under the step (a search that reloads itself, a redirect): look again once settled
+                self._settle(page)
+                page.wait_for_timeout(800)
+                del body[n:]
+                ok, info, who = self.step(page, s, body)
         except Exception as e:
             if not optional:
                 raise
@@ -1297,7 +1471,7 @@ class TestRunner:
         elif "No change detected" not in res:
             m1 = self._marks(page)
             clock = re.compile(r"\d{1,2}:\d{2}|\b(?:ago|seconds?|minutes?)\b", re.I)    # ids of timers change by themselves
-            changed = sorted(((k, t) for k, t in m1.items() if m0.get(k) != t and not VOLATILE.search(k)
+            changed = sorted(((k, t) for k, t in m1.items() if m0.get(k) != t and not VOLATILE.search(k) and "\n" not in t
                               and not (k.startswith("id=") and (clock.search(t) or len(t) > 25))),
                              key=lambda x: len(x[1]))     # the innermost / shortest: the badge, not the whole link
             for k, t in changed[:1]:
@@ -1313,7 +1487,52 @@ class TestRunner:
                     except Exception:  # noqa: S112 - page changing: no wait recorded
                         continue
 
+    ON = {"checked", "ticked", "on", "true", "selected", "yes"}
+    OFF = {"unchecked", "unticked", "not checked", "not ticked", "off", "false", "not selected", "no"}
+
+    def _verify_state(self, page, s, v, lines):
+        """A checkbox / radio / switch that is checked or not ("the first checkbox is checked") or the option a dropdown
+        shows ("Option 2 is selected"): read from the control's state, not its text. None when the step is neither."""
+        st, text = v.strip().lower(), (s.get("step") or "") + " " + (s.get("target") or "")
+        if st in self.ON | self.OFF:
+            roles = [r for r in ("checkbox", "radio", "switch") if re.search(r + r"|\btick|\bcheck", text, re.I)] or \
+                ["checkbox", "radio", "switch"]
+            from .steps import ordinal_of
+            pos = ordinal_of(text)
+            lv = js = None
+            if pos is not None:     # "the second checkbox": the nth of its kind on the page, in page order
+                loc = page.get_by_role(roles[0])
+                if loc.count() and -loc.count() <= pos < loc.count():
+                    lv, js = loc.nth(pos), f"page.getByRole({_q(roles[0])}).nth({pos})"
+            if lv is None:
+                hit, who = self.pick(page, s, "check")
+                if not hit:
+                    return False, "no checkbox found", who
+                js, lv = self.code_loc(page, hit, s["step"])
+            want = st in self.ON
+            got = self._until(lambda: lv.is_checked() == want)
+            lines.append(f"await expect({js}){'' if want else '.not'}.toBeChecked();")
+            return got, ("is checked" if want else "is not checked") if got else \
+                f"expected {'checked' if want else 'unchecked'}", "-"
+        if re.search(r"\bselected\b|\bchosen\b|\bshows?\b", text, re.I):
+            sels = page.locator("select")
+            try:
+                n = sels.count()
+            except Exception:
+                n = 0
+            for k in range(n):
+                labels = sels.nth(k).evaluate("e => [...e.options].map(o => o.textContent.trim())")
+                if v.strip() in labels:
+                    now = sels.nth(k).evaluate("e => e.selectedOptions[0] ? e.selectedOptions[0].textContent.trim() : ''")
+                    pick = "page.locator('select')" + (f".nth({k})" if n > 1 else "")
+                    lines.append(f"await expect({pick}.locator('option:checked')).toHaveText({_q(v.strip())});")
+                    return now == v.strip(), f"shows {now!r}", "-"
+        return None
+
     def _verify_value(self, page, s, v, lines):
+        r = self._verify_state(page, s, v, lines)
+        if r is not None:
+            return r
         hit, who = self.pick(page, s, "verify")
         if not hit:     # values that load late (a cart total filled in by a request): look once more
             page.wait_for_timeout(2000)
@@ -1375,7 +1594,7 @@ class TestRunner:
     def _run_once(self, page, case, steps=None):
         self.usage, self.last_change, self.dialogs = {}, "", []
         self.vars, self._declared, self._case = {}, set(), case
-        self.events, self.assumed = [], []
+        self.events, self.assumed, self.case_text = [], [], case
         steps = list(steps or self.plan(case))
         try:
             page.set_default_timeout(int(self.action_timeout * 1000))

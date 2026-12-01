@@ -1,5 +1,6 @@
 """TestRunner operations beyond click / type / verify: hover, scroll, upload, drag, wait, verify_count."""
 import json
+import re
 
 from lite_locator.runner import TestRunner
 
@@ -205,7 +206,23 @@ class Scripted:
             return json.dumps({"steps": self.steps})
         if prompt.startswith("A test runner is running"):
             return json.dumps({"steps": self.again or []})
-        return "1"
+        return self.choose(prompt)
+
+    @staticmethod
+    def choose(prompt):
+        """What a sensible model does: the first candidate that shares a meaningful word with the step, else none."""
+        step = re.match(r"Test step: (.*)", prompt)
+        if not step:
+            return "1"
+        stop = {"the", "click", "button", "verify", "open", "type", "with", "link", "field", "for", "and"}
+        want = set(re.findall(r"[a-z]{3,}", step[1].lower())) - stop
+        if not want:
+            return "1"
+        for line in prompt.splitlines():
+            m = re.match(r"(\d+)\. (.*)", line)
+            if m and want & set(re.findall(r"[a-z]{3,}", m[2].lower())):
+                return m[1]
+        return "0"
 
 
 def _dyn(page, site, steps, query="", again=None, **kw):
