@@ -160,7 +160,8 @@ MARKS_JS = """() => { const out = {}, seen = new Set(), ATTRS = ['data-test', 'd
     if (!k || (k === 'id' && !/^[A-Za-z][\\w-]*$/.test(e.id))) continue;
     const key = k + '=' + e.getAttribute(k);
     if (seen.has(key)) { delete out[key]; continue; } seen.add(key);
-    const t = (e.innerText || '').trim(); if (t.length && t.length <= 40 && !e.children.length && e.offsetParent !== null) out[key] = t;
+    const t = (e.innerText || '').trim();
+    if (t.length && t.length <= 40 && !e.children.length && e.offsetParent !== null) out[key] = t;
     if (seen.size > 400) break; }
   return out }"""
 TITLE_JS = """e => { const x = e.querySelector('h1,h2,h3,h4,h5,h6');
@@ -437,7 +438,7 @@ class TestRunner:
                 if h["locator"] not in exclude]
         kind = re.search(r"\b(link|button)\b", s.get("target") or "", re.I)
         if op == "click" and kind and not any(h["role"] == kind[1].lower() for h in hits):
-            # the sentence ("Send the contact form") ranks fields; the planner's own target ("Submit button") finds the button
+            # the sentence ("Send the contact form") ranks fields; the planner's target ("Submit button") finds it
             seen = {h["locator"] for h in hits}
             hits = [h for h in self.loc.find(page, s["target"], max=8)
                     if h["locator"] not in exclude and h["locator"] not in seen and h["role"] == kind[1].lower()] + hits
@@ -657,7 +658,8 @@ class TestRunner:
                     return True, "visible (across elements)", "-"
             if not ok and not re.search(r"\d", v):
                 m = re.fullmatch(r"(?:a|an|the|some|any)\s+([A-Za-z][\w -]{2,30})", v.strip(), re.I)
-                if m and not re.search(r"[\"“'‘]\s*" + re.escape(v.strip()), self.case_text):   # not quoted: a kind of content
+                quoted = re.search(r"[\"“'‘]\s*" + re.escape(v.strip()), self.case_text)
+                if m and not quoted:        # not quoted in the case: a kind of content
                     word = m[1].strip()
                     try:
                         ok = word.lower() in page.locator("body").inner_text().lower()
@@ -1069,9 +1071,12 @@ class TestRunner:
             return page.evaluate("""(key) => {
               const skip = 'nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],form';
               const seen = new Map();
-              for (const e of document.querySelectorAll('article,li,tr,[class*=card],[class*=item],[class*=pod],[class*=product]')) {
-                if (e.closest(skip) || !e.getBoundingClientRect().height || !e.querySelector('a,button,h1,h2,h3,h4,img')) continue;
-                const cls = [...e.classList].filter(c => /^[A-Za-z_][\\w-]*$/.test(c)).slice(0, 2).map(c => '.' + c).join('');
+              const kinds = 'article,li,tr,[class*=card],[class*=item],[class*=pod],[class*=product]';
+              for (const e of document.querySelectorAll(kinds)) {
+                if (e.closest(skip) || !e.getBoundingClientRect().height) continue;
+                if (!e.querySelector('a,button,h1,h2,h3,h4,img')) continue;
+                const cls = [...e.classList].filter(c => /^[A-Za-z_][\\w-]*$/.test(c)).slice(0, 2)
+                  .map(c => '.' + c).join('');
                 const k = e.tagName.toLowerCase() + cls;
                 const o = seen.get(k) || {n: 0, hit: 0};
                 o.n++;
@@ -1079,7 +1084,12 @@ class TestRunner:
                 seen.set(k, o);
               }
               let best = null;
-              for (const [k, o] of seen) if (o.n >= 2 && (!best || (o.hit > 0) > (best[1].hit > 0) || ((o.hit > 0) === (best[1].hit > 0) && o.n > best[1].n))) best = [k, o];
+              for (const [k, o] of seen) {
+                if (o.n < 2) continue;
+                const better = !best || (o.hit > 0) > (best[1].hit > 0) ||
+                  ((o.hit > 0) === (best[1].hit > 0) && o.n > best[1].n);
+                if (better) best = [k, o];
+              }
               return best ? best[0] : null;
             }""", key)
         except Exception:
