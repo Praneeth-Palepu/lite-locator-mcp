@@ -58,8 +58,9 @@ def test_a_failed_check_is_never_repaired_into_a_weaker_check(page, site):
     assert not res.passed, res.log          # the page says "idle": the case's expectation is not met
 
 
-def test_the_same_failure_is_not_sent_to_the_planner_twice(page, site):
+def test_the_same_failure_is_sent_at_most_twice_and_the_second_prompt_lists_the_first(page, site):
     r, res, llm = run(page, site, "gizmomenu.html", [GIZMO, CHECK],
                       {"diagnosis": "try again", "decision": "steps", "steps": [GIZMO, CHECK]}, replan=5)
     assert not res.passed
-    assert len(llm.recover_prompts) == 1, len(llm.recover_prompts)
+    assert len(llm.recover_prompts) == 2, len(llm.recover_prompts)
+    assert "concluded: try again" in llm.recover_prompts[1]     # the second round sees the first round's conclusion

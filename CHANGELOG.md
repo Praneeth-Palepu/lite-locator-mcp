@@ -2,6 +2,26 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## 0.3.0 (2026-12-02)
+**Why:** 0.2.5's backup made one repair per failed step and could not tell a good repair from one that did nothing or
+acted on the wrong element. A backup that is an agent has to look, reason, act, check the effect and try something else.
+This release makes that loop general (it knows nothing about any site) instead of fixing single failures:
+- **Evidence for every failure, whatever the site.** The model gets the steps done with their code and results, the error,
+  the numbered elements that match, the frames on the page, what the last action changed, browser popups, the page, and
+  what every earlier round of this run concluded and wrote.
+- **Three repair moves.** `retarget` (the step was right, the runner took the wrong element: the model names the numbered
+  element and the step is run again on it, recorded as chosen by `recovery`), `steps` (rewrite the step or add what the
+  case leaves out), `fail` (the page really does not do what the case says, with the reason).
+- **A repair must have an effect.** A repaired click that changes nothing on the page counts as failed, and the next round
+  is told so; before, it passed silently and a later check blamed the wrong thing.
+- **Rounds remember.** `replan` defaults to 4 per case; the same failure may be sent twice (the second time with the
+  first round's conclusion), never a third time.
+- **Honest failures instead of numbers that mean nothing.** `verify_count` on a group it cannot name ("non-Tokyo rows")
+  fails with the reason and how many such elements the page has; it no longer counts some other repeated group. A text
+  check that is only satisfied by a message that already faded is written as a comment in the script, not as an assertion
+  that fails on replay.
+Checked: 4 new offline tests (tests/test_framework_026.py) and the existing suite; see ci/reports/0.3.0.md.
+
 ## 0.2.5 (2026-12-02)
 **Why:** longer cases (30 steps with exact-value checks) and a small planner model exposed failures that the 0.2.4
 benchmark (short cases, one strong model, "passed" = the runner says so and the script replays) could not show: it never
