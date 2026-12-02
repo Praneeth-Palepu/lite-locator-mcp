@@ -111,7 +111,7 @@ code, and a value mismatch is shown to the LLM before the step fails; values com
 the model's copy of it. Step types: open, click, type, type_keys, select, check, uncheck, press, back, hover, scroll, upload, drag, wait,
 switch_tab, close_tab, save, and the checks verify text / absent / URL / value / count.
 
-More general on real sites (0.2.4): checked on 8 real sites by replaying every exported script in plain Playwright.
+More general on real sites (0.2.4): checked on 8 real sites, with short cases and one strong model (0.2.5 adds the checks for longer cases and small planner models, see CHANGELOG) by replaying every exported script in plain Playwright.
 Bookshop, to-do app, practice site and Python docs passed 12 of 12 runs (0.2.3: 1 of 7); on four unseen sites a data
 table and frames / alerts / windows passed 6 of 6, Spanish docs 2 of 3, and a vague hotel-booking flow 0 of 3 (it fails
 honestly: a planner-guessed expectation the page does not show now fails instead of being skipped). New: `dblclick`,

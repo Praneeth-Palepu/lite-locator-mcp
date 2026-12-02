@@ -293,7 +293,7 @@ def test_replan_repairs_a_wrong_step(page, site):
     assert res.passed or all(x["ok"] for x in res.log[2:]), why(res)
     assert any("replanned" in x["info"] for x in res.log)
     assert res.usage["replan"]["calls"] == 1
-    assert "Failed step: Click Buy now" in next(p for p in llm.prompts if p.startswith("A test runner"))
+    assert "The step that failed: Click Buy now" in next(p for p in llm.prompts if p.startswith("A test runner"))
     # without replanning the same plan stops at the wrong step
     plain, _ = _dyn(page, site, wrong)
     assert not plain.passed and len(plain.log) == 2

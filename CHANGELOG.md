@@ -2,6 +2,38 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## 0.2.5 (2026-12-02)
+**Why:** longer cases (30 steps with exact-value checks) and a small planner model exposed failures that the 0.2.4
+benchmark (short cases, one strong model, "passed" = the runner says so and the script replays) could not show: it never
+asked for an empty or unchecked expectation, never ran past a time limit, and had no independent check of the plan. The
+causes are classes of failure, fixed as such:
+- **Plans keep their meaning.** An explicit `""` or `false` is a value, not a missing one (before, it was replaced by the
+  control's label: "Username is empty" became "Username field"; present since 0.2.2). A state the sentence states
+  (empty, unchecked) beats a label the planner copied in. A step that needs a value and has none is completed by ONE
+  planner call for those rows only, accepted only if the test case states the value; otherwise it fails when reached
+  ("no expected value") instead of typing or asserting a guess. `res.plan_issues` lists row, op and why (no values).
+- **Names are compared as words, through the item.** "Add to cart for Sauce Labs Bolt T-Shirt" found nothing because
+  "T-Shirt" did not match the id "t shirt" and the card heading was ignored; the run then clicked the wrong button.
+- **Recovery never acts twice or switches field.** If the reach step's chosen element is the step's own target, that
+  click is the action and the step is done. A value mismatch never moves to another field (before, Username expected "x"
+  could pass by reading Password).
+- **A backup that reasons.** When a step fails (an action, or a check), the planner is shown the steps performed so far
+  with the code recorded for each and what happened, the error, the elements that match the failed step, what was
+  already tried and the page. It states a diagnosis (`res.events`) and either writes the steps still to run or answers
+  "fail" when the page really does not do what the case says. A repaired check must keep its expected value; the same
+  failure is never sent twice.
+- **A time limit no longer loses the run.** `budget=` (seconds) stops the run cleanly with the steps done and a script
+  whose missing steps are listed as `// NOT RUN`; `progress=` (file or function) records every step start/end, flushed
+  at once, so a killed worker still shows its last step. `res.not_run` lists what never ran; `res.elapsed`.
+- **State words stay states.** A state the planner wrote that the case words differently ("checked" for "ticked") was
+  "repaired" into "check"; a descriptive value ("a price and") may now be corrected by the recovery call.
+**Checked:** 24 new offline tests on pages shaped like real shops and login pages (most fail on 0.2.4). The same 6 cases on
+6 public sites (bookshop, to-do app, practice site, Python docs, data table, frames / alerts), 2 rounds each, Claude
+Haiku as planner, 0.2.4 against 0.2.5: **0.2.4 passed 4 of 12 runs, 0.2.5 passed 8 of 12**. Every passing script was
+replayed in plain Playwright: 0.2.5 7 of 8 green, 0.2.4 3 of 4 green. Known gap: one 0.2.5 script (typing in a rich-text
+frame) passed live and failed on replay. With a 4B local model (Qwen3), the same cases: 0.2.4 0 of 6, 0.2.5 1 of 6. The
+runs are few and the planner varies from run to run: read the trend, not the exact rates.
+
 ## 0.2.4 (2026-12-01)
 **What:** `TestRunner` is more general: found by running 8 real sites (bookshop, to-do app, a practice site, Python docs
 in English and Spanish, a data table, frames / alerts / new windows, a hotel booking site) with Gemini 3.5 Flash and

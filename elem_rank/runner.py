@@ -24,6 +24,7 @@ A failed case can be run again with the LLM choosing every element: TestRunner(l
 """
 import difflib
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -83,16 +84,29 @@ Test case:
 """
 REPLAN = PLAN.rsplit("Test case:", 1)[0].replace(
     "Convert the manual test case into JSON steps for a test runner.",
-    "A test runner is running a manual test case and one step failed. Write the steps that are still to run, "
-    "starting with a repaired version of the failed step, as JSON steps for the runner.", 1) + """Test case:
+    "A test runner is running a manual test case and one step failed. Work out why, then write the steps that are still "
+    "to run, starting with a repaired version of the failed step, as JSON steps for the runner.", 1) + """Test case:
 @CASE@
 
-Steps already done: @DONE@
-Failed step: @STEP@ (reason: @WHY@)
+What the runner did so far: each step, the code it recorded, and what happened:
+@TRACE@
+
+The step that failed: @STEP@
+Error: @WHY@
+@KIND@Recovery already tried in this run: @TRIED@
+Elements on the page that match the failed step's words:
+@CANDS@
 The page now:
 @PAGE@
-The browser is already on the page shown above, with the earlier steps done: continue from here. Do not open the site
-again and do not repeat steps already done.
+
+First work out WHY it failed: an earlier step took the wrong element or did not do what it should, a step the case leaves
+out is missing (open a menu or dialog, close a banner, scroll, wait for a list), the plan holds a wrong value, or the page
+really does not behave the way the case says. Then decide. Reply with JSON only:
+{"diagnosis": "one sentence", "decision": "steps" or "fail", "steps": [ ... ]}
+"steps" are the steps still to run, starting with a repaired version of the failed step; the browser is already on the
+page shown above with the earlier steps done: do not open the site again and do not repeat steps already done.
+Never change a value the test case states and never drop or weaken a check to make the run pass: when the page really does
+not do what the case says, the decision is "fail" and "steps" is [].
 Write at most @MAX@ steps: only what is needed to finish the case. Do not explore.
 """
 CHOOSE = """Test step: {step}
@@ -120,6 +134,11 @@ Give realistic test values for the fields (use any value the test case or the st
 city, a valid-looking postcode and a phone number as needed; options must be one of those listed.
 Answer with JSON only: {"<label exactly as listed>": "<value>"}"""
 
+FILL = ("A test case was turned into steps, but these steps have no value. For each numbered step give the exact value the "
+        "test case states for it (the text to type, the option to select, the text or value to expect), copied exactly "
+        "from the test case; NONE when the test case does not state one. A field that must be empty is \"\". "
+        "Reply with JSON only, like {{\"1\": \"value\", \"2\": \"NONE\"}}.\n\nTest case:\n{case}\n\nSteps "
+        "(op | target | sentence):\n{rows}")
 REACH = """Test step: {step}
 The element this step needs is not on the page yet: it is probably inside a dialog or menu that must be opened first,
 or on another page (e.g. a product page). The element may carry another name than the step uses (a language such as
@@ -183,6 +202,18 @@ def _own(doc):
     return own
 
 
+def _words(t):
+    """Text as one run of lower-case words, punctuation gone: "T-Shirt" and "t shirt" (an id built from it) compare equal."""
+    return " " + re.sub(r"[\W_]+", " ", t.lower()).strip() + " "
+
+
+def _has_name(doc, name):
+    """Is `name` what this element is: its own name, or, for an element with only a generic name ("Add to cart"), the
+    item it belongs to (its card's heading)?  Compared as words, so spelling differences in punctuation do not matter."""
+    card = re.search(r" \| card: ([^|]*)", doc)
+    return _words(name) in _words(_own(doc) + " " + (card[1] if card else ""))
+
+
 def _name(doc):
     """An element's own name from its description: "[link] Add to cart | id=x | near: ..." -> "add to cart"."""
     return re.sub(r"^\[\w+\]\s*", "", _own(doc)).split(" | ")[0].strip()
@@ -190,6 +221,19 @@ def _name(doc):
 
 def _q(s):
     return json.dumps(s, ensure_ascii=False)
+
+
+ON = {"checked", "ticked", "on", "true", "selected", "yes"}
+OFF = {"unchecked", "unticked", "not checked", "not ticked", "off", "false", "not selected", "no"}
+EMPTY_WORDS = re.compile(r"\b(?:empty|blank|cleared|no (?:text|value)|nothing)\b|\bis not filled\b", re.I)
+CHECKED_WORDS = re.compile(r"\b(?:is|are|be|being|should be|remains?)\s+(?:checked|ticked)\b", re.I)
+UNCHECKED_WORDS = re.compile(r"\bunchecked\b|\bnot (?:checked|ticked|selected)\b|\bunticked\b|\bdeselected\b", re.I)
+
+
+def _missing(v, op):
+    """A check whose value the model left out. An explicit "" (an empty field) or False (unchecked) is a value, not a gap;
+    only None is missing, and for text checks "" says nothing."""
+    return v is None or (v == "" and op != "verify_value")
 
 
 def _respan(v, text):
@@ -222,6 +266,9 @@ class Result:
     usage: dict = field(default_factory=dict)
     popups: list = field(default_factory=list)      # browser dialog messages seen during the run
     events: list = field(default_factory=list)      # how the run recovered: backtracks, replans (what, and why)
+    not_run: list = field(default_factory=list)     # planned steps that never ran (a failure, or no time left)
+    plan_issues: list = field(default_factory=list)  # plan rows that were incomplete or repaired: index, op, why (no values)
+    elapsed: float = 0.0
 
     @property
     def healed(self):
@@ -249,6 +296,8 @@ class Result:
             if bad:
                 info = bad["info"][:160].replace("\n", " ")
                 body += f"\n  // NOT RECORDED: step failed: {bad['step']}: {info}"
+            for k in self.not_run:      # what the script is missing is listed, not silently shorter
+                body += f"\n  // NOT RUN: {k}"
         return (f"import {{ test, expect }} from '@playwright/test';\n\n"
                 f"{fn}({_q(title)}, async ({{ page }}) => {{\n{body}\n}});\n")
 
@@ -268,7 +317,7 @@ class TestRunner:
     wait_text = 15.0    # seconds a wait(text) step waits for the text
 
     def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None, replan=2, settle=3.0,
-                 backtrack=1, base_url=None, action_timeout=10.0, validate=True):
+                 backtrack=1, base_url=None, action_timeout=10.0, validate=True, budget=None, progress=None):
         """llm: a LangChain chat model (anything with .invoke returning a message) or a function prompt -> text.
         planner: a different model for the one planning call per test case (e.g. the same model in JSON mode).
         margin: how far (fused z-score units) the top match must lead the second to act without the LLM.
@@ -285,9 +334,16 @@ class TestRunner:
         backtrack: how many times per case a step that finds no element may send the run back to an earlier click that
             changed the page (one of the last 3), to take another element there. One candidate: no LLM question; several:
             one short question to say which click.
-        (one extra LLM call each, with the page's summary); 0 = never."""
+        (one extra LLM call each, with the page's summary); 0 = never.
+        budget: seconds for the whole run (planning included). Before each step the runner checks it; when it is used up
+            the run stops cleanly and returns what it has (the steps done, a script with the rest listed as NOT RUN, and
+            where it stopped) instead of being killed with nothing. Set it below any hard limit of the host.
+        progress: a file path (one JSON line per step start and end, flushed at once, so it survives a killed process) or
+            a function that receives each event as a dict. Tells where a run was when it stalled."""
         self.replan, self.settle, self.backtrack, self.base_url = replan, settle, backtrack, base_url
         self.action_timeout, self.validate, self._validating = action_timeout, validate, False
+        self.budget, self.progress, self._t0, self.plan_issues = budget, progress, None, []
+        self._tried = []
         self._last_nav, self._avoid_for, self._avoid, self.unverified = None, {}, [], []
         self.case_text = ""
         self._case, self.events, self.assumed, self._form_on = "", [], [], False
@@ -310,9 +366,84 @@ class TestRunner:
         u["output_tokens"] += meta.get("output_tokens", len(text) // 4)
         return text
 
+    def _emit(self, kind, **kw):
+        """One progress event: to the file (flushed to disk now) or the function the caller gave."""
+        if not self.progress:
+            return
+        ev = dict(t=round(time.time() - (self._t0 or time.time()), 2), kind=kind, **kw)
+        try:
+            if callable(self.progress):
+                self.progress(ev)
+            else:
+                with open(self.progress, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(ev) + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+        except Exception:  # noqa: S110 - a progress sink that fails must not fail the test run
+            pass
+
+    def _over(self):
+        return bool(self.budget and self._t0 and time.time() - self._t0 > self.budget)
+
+    NEEDS_VALUE = {"type", "select", "verify_text", "verify_value", "verify_absent"}
+
     def plan(self, case):
         base = f"(The site under test is {self.base_url}.)\n" if self.base_url else ""
-        return self._steps_from(self.ask(PLAN + base + case, "plan"), case)
+        if self._t0 is None:
+            self._t0 = time.time()
+        steps = self._steps_from(self.ask(PLAN + base + case, "plan"), case)
+        return self._complete(steps, case)
+
+    def _complete(self, steps, case):
+        """Steps that need a value (text to type, an option, the text or value to expect) and have none: ask the planner
+        ONCE, for those rows only, to read it off the test case. A value is accepted only if the case says it (or it is
+        a state: empty / checked). What stays empty is recorded in self.plan_issues (row, op, reason) and fails when the
+        run reaches it: a guess is never typed or asserted."""
+        self.plan_issues = []
+        gaps = [i for i, s in enumerate(steps) if s.get("op") in self.NEEDS_VALUE and s.get("value") is None]
+        if gaps:
+            rows = "\n".join(f"{n}. {steps[i].get('op')} | {steps[i].get('target') or ''} | {steps[i].get('step') or ''}"
+                             for n, i in enumerate(gaps, 1))
+            try:
+                got = json.JSONDecoder().raw_decode(self.ask(FILL.format(case=case, rows=rows), "plan").lstrip())[0]
+            except Exception:
+                got = {}
+            for n, i in enumerate(gaps, 1):
+                v = got.get(str(n)) if isinstance(got, dict) else None
+                s, step = steps[i], steps[i].get("step") or ""
+                if isinstance(v, str) and v.strip().upper() != "NONE" and (
+                        _words(v) in _words(case) or v.strip().lower() in (ON | OFF)):
+                    s["value"] = v
+                elif s.get("op") == "verify_value" and EMPTY_WORDS.search(step) and not re.search(r"[\"“]", step):
+                    s["value"] = ""
+                if s.get("value") is None:
+                    self.plan_issues.append(dict(index=i + 1, op=s.get("op"), reason="no value in the test case"))
+                else:
+                    self.plan_issues.append(dict(index=i + 1, op=s.get("op"), reason="value read from the test case"))
+        for i, s in enumerate(steps):
+            if s.pop("_echo", None):
+                self.plan_issues.append(dict(index=i + 1, op=s.get("op"), reason="value was the control's own label"))
+        self._emit("plan", steps=len(steps), issues=len(self.plan_issues))
+        return steps
+
+    @staticmethod
+    def _state_value(s, text, case):
+        """The planner copies the control's label ("Checked checkbox", "Username field") into the value of a check that
+        means a state: empty, or unchecked. Restore the state the step asks for; leave a quoted or typed value alone."""
+        v, step = s["value"], text or case
+        if v.strip().lower() in (ON | OFF) or re.search(r"[\"“].+?[\"”]", step):
+            return v
+        if EMPTY_WORDS.search(step) and v.strip():
+            return ""
+        if UNCHECKED_WORDS.search(step) and v.strip().lower() not in OFF:
+            return "unchecked"
+        if CHECKED_WORDS.search(step) and v.strip().lower() not in ON:
+            return "checked"      # "the box is ticked" with the value "check" or the control's label
+        tg = (s.get("target") or "").strip().lower()
+        if tg and v.strip().lower() in (tg, tg + " field", tg + " box", tg + " input"):
+            s["_echo"] = True       # the control's own label, not a value: let the planner be asked again
+            return None
+        return v
 
     def _steps_from(self, text, case, numbered=True):
         """Parse a planner reply and repair it with the test case's own text (shared by plan and replan)."""
@@ -351,10 +482,19 @@ class TestRunner:
                     s["value"] = self.base_url
                 else:
                     s["op"], s["target"] = "click", s.get("target") or s.get("value") or text     # "open the cart"
-            if (s.get("op") or "").startswith("verify") and not s.get("value") \
-                    and s.get("op") not in ("verify_url", "verify_count"):
+            if isinstance(s.get("value"), bool) and s.get("op") == "verify_value":
+                s["value"] = "checked" if s["value"] else "unchecked"      # a state, not a missing value
+            if s.get("op") == "verify_value" and isinstance(s.get("value"), str):
+                s["value"] = self._state_value(s, text, case)
+            if (s.get("op") or "").startswith("verify") and _missing(s.get("value"), s.get("op")) \
+                    and s.get("op") not in ("verify_url", "verify_count") and not s.get("_echo"):
                 quoted = re.search(r"[\"“](.+?)[\"”]", text)    # the model left the value out: take it from the step
-                s["value"] = quoted[1] if quoted else (_respan(s["target"], src) if s.get("target") else None)
+                if quoted:
+                    s["value"] = quoted[1]
+                elif s.get("op") != "verify_value" and s.get("target"):     # the text a message shows is what it is called
+                    s["value"] = _respan(s["target"], src)
+                else:
+                    s["value"] = None       # a control's value is not its name: _complete asks for it, or the step fails
             v = s.get("value")
             if s.get("op") == "verify_text" and ORDINAL.search(text):     # "the first product is X": position matters
                 s["op"], s["target"] = "verify_value", s.get("target") or text
@@ -364,7 +504,8 @@ class TestRunner:
                 s["invented"] = True        # a number or price the test case never gave: a guess, not an expectation
             if s.get("op") == "open" and url:
                 s["value"] = url[0].rstrip(".,")
-            elif isinstance(v, str) and v and s.get("op") != "save" and not set(VAR.findall(v)) & saved:
+            elif (isinstance(v, str) and v and s.get("op") != "save" and not set(VAR.findall(v)) & saved
+                  and not (s.get("op") == "verify_value" and v.strip().lower() in ON | OFF)):     # "checked" is a state
                 quoted = re.search(r"[\"“](.+?)[\"”]", text)
                 if quoted and v.lower() in quoted[1].lower():      # a cut-off copy of the quoted message
                     s["value"] = quoted[1]
@@ -491,7 +632,7 @@ class TestRunner:
             names = []      # "the first book in the Mystery category": a position in a list, not a name to find
             if hits and (hits[0].get("element") or {}).get("_ord") and not note:
                 return hits[0], "library"       # the list's nth item, picked by position: no question to ask
-        if names and not note and not any(all(n.lower() in _own(h["doc"]) for n in names) for h in hits):
+        if names and not note and not any(all(_has_name(h["doc"], n) for n in names) for h in hits):
             # it is not on the page (yet): wait / open something first, don't guess
             return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
         if not self.strict and not note:
@@ -500,7 +641,7 @@ class TestRunner:
                 return exact, "library"
             sc = [h["score"] for h in hits]
             fits = op not in FIT or hits[0]["role"] in FIT[op]
-            if names and not all(n.lower() in _own(hits[0]["doc"]) for n in names):
+            if names and not all(_has_name(hits[0]["doc"], n) for n in names):
                 fits = False    # the top match is not the thing the step names ("Hammer" filter for "Claw Hammer")
             if fits and hits[0]["matches"] == 1 and (len(sc) == 1 or sc[0] - sc[1] >= self.margin):
                 return hits[0], "library"
@@ -596,6 +737,9 @@ class TestRunner:
 
     def _step(self, page, s, lines):
         op, v = s.get("op"), s.get("value")
+        if op in self.NEEDS_VALUE and v is None:
+            what = "no expected value" if op.startswith("verify") else "no value to enter"
+            return False, f"{what}: the plan has none for this step and the test case gives none", "-"
         if op == "open":
             if self.base_url:
                 v = urljoin(self.base_url, str(v or ""))
@@ -695,7 +839,7 @@ class TestRunner:
             lines.append(f"await expect(page).toHaveURL(new RegExp({_q(re.escape(v))}));")
             return ok, "url ok" if ok else f"url is {page.url}", "-"
         if op == "verify_value":
-            return self._verify_value(page, s, str(v or ""), lines)
+            return self._verify_value(page, s, "" if v is None else str(v), lines)
         if op in EXTRA_OPS:
             return getattr(self, "_op_" + op)(page, s, v, lines)
         action = ACTION.get(op)
@@ -712,8 +856,11 @@ class TestRunner:
         for _ in range(2):      # still nothing: the element is behind a dialog, menu or another page; open it first
             if hit:
                 break
-            if not self._reach(page, s, lines):
+            r = self._reach(page, s, lines)
+            if not r:
                 break
+            if r == "acted":
+                return True, "done by the element the step names (found by the reach step)", "reach"
             hit, who = self.pick(page, s, op)
             for _ in range(3):      # the opened menu fills in a moment later (a list loaded by script)
                 if hit:
@@ -896,7 +1043,7 @@ class TestRunner:
         if hit["role"] not in ("button", "link", "tab", "menuitem", "checkbox", "radio", "switch", "option"):
             return False        # a paragraph or heading "clicked" with no effect is a wrong pick, not a quiet button
         words = [w for w in re.findall(r"\w+", (s.get("target") or "").lower()) if w not in KIND_WORDS]
-        return all(w in _own(hit["doc"]) for w in words) if words else who == "library"
+        return all(_has_name(hit["doc"], w) for w in words) if words else who == "library"
 
     BACK_DEPTH = 3      # how many of the latest page-changing clicks backtracking may consider
 
@@ -1318,19 +1465,54 @@ class TestRunner:
             lines += ["try {"] + ["  " + x for x in body] + ["} catch (e) { /* optional step */ }"]
         return ok, info, who
 
-    def _replan(self, page, case, steps, k, log, why):
-        """The planner rewrites the steps from the failed one on, knowing what is done and what the page shows."""
+    @staticmethod
+    def _trace(steps, log):
+        """The steps performed so far, one line each: outcome, sentence, recorded code, who chose, what the page did."""
+        out = []
+        for n, x in enumerate(log, 1):
+            code = " ".join(x.get("code") or [])[:160]
+            out.append(f"{n}. {'OK' if x['ok'] else 'FAILED'} {x.get('step')!r} [{x.get('op')}]"
+                       + (f" -> {code}" if code else "")
+                       + f" (chosen by {x.get('chosen_by')}) {str(x.get('info'))[:140]!r}")
+        return "\n".join(out)[-3000:] or "nothing yet"
+
+    def _replan(self, page, case, steps, k, log, why, check=False):
+        """Backup when a step fails: the planner is shown everything the runner knows (the steps performed with their
+        recorded code and results, the error, what already failed, the elements that match, the page), reasons about the
+        cause and either writes the steps still to run or says the page really does not do what the case says.
+        check=True: a CHECK failed; only a repair that keeps the same expected value is accepted."""
         from .diff import summary
         from .locate import observe
         try:
-            page_text = "\n".join(summary(observe(page)))[:1500]
+            page_text = "\n".join(summary(observe(page)))[:2500]
         except Exception:
             page_text = f"{page.title()} {page.url}"
-        done = "; ".join(x["step"] or "" for x in log if x["ok"])[:800] or "none"
-        prompt = (REPLAN.replace("@CASE@", case).replace("@DONE@", done).replace("@STEP@", str(steps[k].get("step")))
-                  .replace("@WHY@", why[:400]).replace("@PAGE@", page_text)
+        s = steps[k]
+        try:
+            q = s.get("query") or s.get("step") or ""
+            cands = "\n".join(f"- {h['doc'][:150]}" for h in self.loc.find(page, q, max=6))
+        except Exception:
+            cands = ""
+        tried = "; ".join(self._tried[-4:]) or "nothing"
+        kind = ("This was a CHECK. The application may really be wrong, so repair it only if the runner clearly looked at "
+                "the wrong element or too early, and keep the expected value the case states (a value the case does not "
+                "state, copied wrongly into the plan, may be corrected from the case).\n" if check else "")
+        prompt = (REPLAN.replace("@CASE@", case).replace("@TRACE@", self._trace(steps, log))
+                  .replace("@STEP@", str(s.get("step"))).replace("@WHY@", why[:600])
+                  .replace("@KIND@", kind).replace("@TRIED@", tried)
+                  .replace("@CANDS@", cands or "none").replace("@PAGE@", page_text)
                   .replace("@MAX@", str(max(1, len(steps) - k) + 3)))
-        new = self._steps_from(self.ask(prompt, "replan"), case, numbered=False)[: max(1, len(steps) - k) + 3]
+        self._tried.append(f"{s.get('step')!r} failed with {why[:70]!r}")
+        text = self.ask(prompt, "replan")
+        try:
+            got = json.JSONDecoder().raw_decode(text.lstrip())[0]
+        except Exception:
+            got = {}
+        if isinstance(got, dict) and got.get("diagnosis"):
+            self.events.append(f"diagnosis: {str(got['diagnosis'])[:200]}")
+        if isinstance(got, dict) and str(got.get("decision", "")).lower() == "fail":
+            return []
+        new = self._steps_from(text, case, numbered=False)[: max(1, len(steps) - k) + 3]
         for x in new:       # steps the case's numbering can not map: keep their own wording
             x.setdefault("step", " ".join(str(y) for y in (x.get("op"), x.get("target"), x.get("value")) if y))
         key = lambda x: (x.get("op"), str(x.get("target")).lower(), str(x.get("value")).lower())     # noqa: E731
@@ -1338,6 +1520,13 @@ class TestRunner:
         # a rewrite that starts again from the top (open the site, add the hammer again) would repeat what is done
         while new and (new[0].get("op") == "open" or key(new[0]) in done_keys):
             new.pop(0)
+        old = str(s.get("value"))
+        # an expected value the case states is locked; a descriptive phrase ("a price and") is a fragment of the sentence
+        # the planner mistook for a value, and may be corrected
+        stated = _words(old) in _words(case) and not re.match(r"\s*(?:a|an|the|some|any)\b", old, re.I)
+        if check and not (new and (new[0].get("op") or "").startswith("verify")
+                          and (not stated or _words(str(new[0].get("value"))) == _words(str(s.get("value"))))):
+            return []       # a repaired check that expects something else than the case states is not a repair
         return new
 
     def _custom_select(self, page, lv, js, v, lines):
@@ -1460,6 +1649,11 @@ class TestRunner:
         self.dialogs += [m[2] for m in re.finditer(r"A browser dialog appeared: (['\"])(.*?)\1 \(it was", res)]
         if not self._record_with_tab(page, tabs, f"await {js}.click();", lines):
             self._sync(page, res, m0, lines)
+        if pre is None and s.get("op") in ("click", "check", "uncheck") and self._solid(hits[k - 1], "reach", s):
+            # the element the model chose IS what the step names: that click was the step's action, not a way to it.
+            # Looking for the target again would act twice (a second add-to-cart, a second toggle).
+            self.events.append(f"reach: {s.get('step')!r} was done by its own element, not an opener")
+            return "acted"
         return True
 
     def _sync(self, page, res, m0, lines, typing=False):
@@ -1553,7 +1747,7 @@ class TestRunner:
             js, lv = self.code_loc(page, hit, s["step"])
             is_input = lv.evaluate("e => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName)")
             got = lv.input_value() if is_input else lv.inner_text()
-            ok = got.strip() == v.strip() if is_input else v.lower() in got.lower()
+            ok = got.strip() == v.strip() if (is_input or not v.strip()) else v.lower() in got.lower()
             label_only = not re.search(r"\d", got) and re.search(r"\d", v)
             if not ok and not is_input and label_only:     # a label ("Total") whose value sits next to it
                 for depth in (1, 2):
@@ -1566,18 +1760,22 @@ class TestRunner:
                             return True, f"shows {v!r} next to {got.strip()!r}", who
                     except Exception:  # noqa: S112 - no such ancestor
                         continue
-            if ok or attempt:
+            if ok or attempt or not v.strip():     # an empty expectation that fails is a failure: no other field to try
                 lines.append(f"await expect({js}).{'toHaveValue' if is_input else 'toContainText'}({_q(v)});")
                 return ok, f"shows {got!r}", who
             # mismatch: let the LLM check it read the right element before the step fails
             hit, who = self.pick(page, s, "verify", exclude=[hit["locator"]],
                                  note=f"The element {hit['doc']} shows {got!r}, not {v!r}; pick the element the step "
                                       "means.\n")
+            words = [w for w in re.findall(r"\w+", (s.get("target") or "").lower()) if w not in KIND_WORDS]
+            if hit and words and not all(_has_name(hit["doc"], w) for w in words):
+                return False, f"{got!r} is shown, not {v!r}; the other candidates are not the named element", who
         return False, "mismatch", who
 
     def run(self, page, case, steps=None):
         """Run a manual test case (plain text) on a sync Playwright page. steps: an existing plan to reuse. A run that
         had to heal itself is replayed once in a fresh browser context (validate=True) before it counts as passed."""
+        self._t0 = time.time()
         res = self._run_once(page, case, steps)
         browser = getattr(page.context, "browser", None)
         if not (self.validate and not self._validating and res.passed and res.healed and browser):
@@ -1617,21 +1815,32 @@ class TestRunner:
         self._last_nav, self._avoid_for, self.unverified, navs = None, {}, [], []
         while i < len(steps):
             s = steps[i]
+            if self._over():
+                self.events.append(f"time budget of {self.budget:g} s used up before step {i + 1}")
+                log.append(dict(step=s.get("step"), op=s.get("op"), ok=False, chosen_by="-",
+                                info=f"time budget ({self.budget:g} s) used up before this step: the run stopped here"))
+                self._emit("budget", i=i + 1, step=(s.get("step") or "")[:120])
+                i += 1
+                break
             self._avoid = self._avoid_for.get(i, [])
             self._last_nav, log0 = None, len(log)
             i += 1
+            self._emit("start", i=i, op=s.get("op"), step=(s.get("step") or "")[:120],
+                       llm_calls=sum(u["calls"] for u in self.usage.values()))
             try:
                 reps = max(1, min(int(s.get("times") or 1), 20))
             except (TypeError, ValueError):
                 reps = 1
             for _ in range(reps):
+                n0 = len(lines)
                 try:
                     ok, info, who = self._exec(page, s, lines)
                 except Exception as e:
-                    ok, info, who = False, f"error: {str(e)[:200]}", "-"
+                    ok, info, who = False, f"error: {str(e)[:500]}", "-"
                 if self._switch is not None:        # an action opened a tab (or the plan switched / closed one)
                     page, self._switch = self._switch, None
-                log.append(dict(step=s.get("step"), op=s.get("op"), ok=ok, info=info, chosen_by=who))
+                log.append(dict(step=s.get("step"), op=s.get("op"), ok=ok, info=info, chosen_by=who, code=lines[n0:]))
+                self._emit("end", i=i, ok=ok, info=(info or "")[:160], by=who)
                 if not ok:
                     break
             if s.get("op") in ("open", "back", "press", "switch_tab", "close_tab") or self._switch is not None:
@@ -1660,14 +1869,16 @@ class TestRunner:
                     self._avoid_for[c["idx"]] = [c["locator"]]
                     i = c["idx"]
                     continue
-            if not ok and not (s.get("op") or "").startswith("verify"):
-                if replans > 0:
+            is_check = (s.get("op") or "").startswith("verify")
+            if not ok and not self._over():
+                sig = f"{s.get('step')!r} failed with {info[:70]!r}"
+                if replans > 0 and sig not in self._tried:      # the same failure again: the model has seen it already
                     replans -= 1
                     if navs:
                         info += (f" (the click {navs[-1]['step']!r} went from {navs[-1]['url']} to {page.url}: "
                                  "if that was the wrong page, the first step is back)")
                     try:
-                        new = self._replan(page, case, steps, i - 1, log, info)
+                        new = self._replan(page, case, steps, i - 1, log, info, check=is_check)
                     except Exception:
                         new = None
                     self.events.append(f"replan: {s.get('step')!r} failed ({info[:80]}); {len(new or [])} new step(s)")
@@ -1678,5 +1889,9 @@ class TestRunner:
                         log[-1]["info"] += f" (replanned: {len(new)} steps)"
                         log[-1]["healed"] = True        # the repaired path follows; this failure is not in the script
                         continue
-                break   # an action failed: later steps would run on the wrong page
-        return Result(steps, log, lines, self.usage, list(self.dialogs), list(self.events))
+                if not is_check:
+                    break   # an action failed: later steps would run on the wrong page
+        stopped = any(not x["ok"] and not x.get("healed") for x in log)
+        left = [x.get("step") or x.get("op") for x in steps[i:]] if stopped else []
+        return Result(steps, log, lines, self.usage, list(self.dialogs), list(self.events), left,
+                      list(self.plan_issues), round(time.time() - (self._t0 or time.time()), 2))

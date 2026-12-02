@@ -1,0 +1,14 @@
+<!doctype html><title>Swag Labs</title>
+<div class="header"><span class="title">Products</span>
+<a class="shopping_cart_link" data-test="shopping-cart-link" href="#cart">cart <span class="shopping_cart_badge" data-test="shopping-cart-badge"></span></a></div>
+<div class="inventory_list" id="list"></div>
+<script>
+const items=[["sauce-labs-backpack","Sauce Labs Backpack","carry.allTheThings() with the sleek, streamlined Sly Pack","29.99"],
+["sauce-labs-bike-light","Sauce Labs Bike Light","A red light isn't the desired state in testing","9.99"],
+["sauce-labs-bolt-t-shirt","Sauce Labs Bolt T-Shirt","Get your testing superhero on","15.99"],
+["sauce-labs-fleece-jacket","Sauce Labs Fleece Jacket","It's not every day that you come across a midweight quarter-zip","49.99"]];
+let n=0;
+document.getElementById('list').innerHTML=items.map((it,i)=>`<div class="inventory_item" data-test="inventory-item"><div class="inventory_item_label"><a href="#item${i}" id="item_${i}_title_link" data-test="item-${i}-title-link"><div class="inventory_item_name" data-test="inventory-item-name">${it[1]}</div></a><div class="inventory_item_desc" data-test="inventory-item-desc">${it[2]}</div></div><div class="pricebar"><div class="inventory_item_price" data-test="inventory-item-price">$${it[3]}</div><button class="btn btn_primary btn_small btn_inventory" data-test="add-to-cart-${it[0]}" id="add-to-cart-${it[0]}">Add to cart</button></div></div>`).join('');
+document.querySelectorAll('button.btn_inventory').forEach(b=>b.onclick=()=>{ if(b.textContent=='Add to cart'){b.textContent='Remove';n++}else{b.textContent='Add to cart';n--}
+ document.querySelector('.shopping_cart_badge').textContent=n||'';});
+</script>
