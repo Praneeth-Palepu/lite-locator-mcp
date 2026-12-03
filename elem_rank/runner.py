@@ -552,6 +552,16 @@ class TestRunner:
                     s["value"] = self.base_url
                 else:
                     s["op"], s["target"] = "click", s.get("target") or s.get("value") or text     # "open the cart"
+            st = re.search(r"\b(?:is|are|be|should be|remains?)\s+(not\s+)?(checked|ticked|selected|disabled|enabled|unchecked|"
+                           r"unticked|read-?only|editable)\b", text, re.I)
+            if s.get("op") == "verify_count" and st and not re.search(r"\d|\b(?:all|every|each|how many|no)\b", text, re.I):
+                # "the Disabled input is disabled" / "the box is not checked": one control's state, not a count
+                word = st[2].lower()
+                neg = {"checked": "unchecked", "ticked": "unticked", "selected": "not selected", "disabled": "enabled",
+                       "enabled": "disabled", "read-only": "editable", "readonly": "editable", "editable": "read-only"}
+                s["op"], s["value"] = "verify_value", (neg.get(word, word) if st[1] else word)
+                if not s.get("target"):
+                    s["target"] = text
             if isinstance(s.get("value"), bool) and s.get("op") == "verify_value":
                 s["value"] = "checked" if s["value"] else "unchecked"      # a state, not a missing value
             if s.get("op") == "verify_value" and isinstance(s.get("value"), str):
@@ -1974,6 +1984,16 @@ class TestRunner:
         # an expected value the case states is locked; a descriptive phrase ("a price and") is a fragment of the sentence
         # the planner mistook for a value, and may be corrected
         stated = _words(old) in _words(case) and not re.match(r"\s*(?:a|an|the|some|any)\b", old, re.I)
+        if re.search(rf"\b(?:a|an|any|some|the)\s+{re.escape(old.strip())}\s+(?:message|text|notice|warning|alert|banner|label|"
+                     r"note|popup|dialog)s?\b", s.get("step") or "", re.I):
+            stated = False      # "an error message is shown": "error" describes the thing, it is not the text to find
+        if re.fullmatch(r"\s*\d+\s*", old):
+            # a number is the case's own only when the step's sentence says it ("3 Delete buttons"); the "1" of "1. Open ..."
+            # (the case's numbering) or a count the planner made up for "check it has a title" is not a claim
+            n = old.strip()
+            words = "zero one two three four five six seven eight nine ten".split()
+            word = words[int(n)] if int(n) < len(words) else "\0"
+            stated = bool(re.search(rf"(?<!\d){re.escape(n)}(?!\d)|\b{word}\b", str(s.get("step") or ""), re.I))
         if why.startswith(("cannot count", "found 0")):
             stated = False      # the phrase named nothing countable: the number was the planner's own, not the case's claim
         if check:
@@ -1981,6 +2001,8 @@ class TestRunner:
             # panel), but the checks in it must expect what the case states: the same value, or a value the case itself
             # contains. A check that expects something else than the case states is not a repair.
             checks = [x for x in new if (x.get("op") or "").startswith("verify")]
+            own = [x for x in checks if _words(str(x.get("step"))) == _words(str(s.get("step")))]
+            checks = own or checks      # only the repair of this check is held to its value; later steps are the plan's own
             same = lambda x: _words(str(x.get("value"))) == _words(old)          # noqa: E731
             grounded = lambda x: _words(str(x.get("value"))) in _words(case)     # noqa: E731
             if not checks or (stated and not any(same(x) for x in checks)) or \

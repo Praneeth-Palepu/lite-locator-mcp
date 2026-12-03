@@ -109,3 +109,61 @@ def test_login_after_typing_the_fields_means_the_forms_submit_not_the_navigation
     llm = lambda p: json.dumps({"steps": steps}) if p.startswith("Convert") else "0"        # noqa: E731
     res = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0).run(page, "Open\nType\nType\nClick Login\nCheck")
     assert res.passed, res.log
+
+
+def test_a_state_planned_as_a_count_is_checked_as_a_state(page, site):
+    """"the Large size is selected" planned as verify_count 1 or 0 is one control's state, not a count."""
+    res = _pizza(page, site, [{"step": "Make sure the Small size is not selected", "op": "verify_count",
+                               "target": "Small radio", "value": "0"}])
+    assert res.passed, res.log
+    res = _pizza(page, site, [{"step": "Make sure the Large size is not selected", "op": "verify_count",
+                               "target": "Large radio", "value": "0"}])
+    assert not res.passed, "the Large size is selected, so 'not selected' must fail"
+
+
+def test_a_count_the_planner_made_up_for_a_vague_check_may_be_repaired_into_a_text_check(page, site):
+    """"Check it has a title" planned as a count of 1: the 1 is not the case's claim, so the repair may check the title."""
+    count = {"step": "Check it has a title", "op": "verify_count", "target": "title", "value": "1"}
+    fix = {"diagnosis": "the title is the heading", "decision": "steps", "steps": [
+        {"step": "Check it has a title", "op": "verify_text", "value": "Size"}]}
+
+    def llm(prompt):
+        if prompt.startswith("Convert"):
+            return json.dumps({"steps": [{"step": "Open", "op": "open", "value": f"{site}/pizza.html"}, count]})
+        if prompt.startswith("A test runner is running"):
+            return json.dumps(fix)
+        return "0"
+    res = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0).run(
+        page, "1. Open the page\n2. Check it has a title")
+    assert res.passed, res.log
+
+
+def test_only_the_repaired_check_is_held_to_its_value_not_the_later_steps_of_the_plan(page, site):
+    """The repair rewrites the failed count and the steps after it; a later check with its own made-up value ("at least 1")
+    must not make the whole repair look like a weaker check."""
+    first = {"step": "Make sure 3 sizes are listed", "op": "verify_count", "target": "nothing here", "value": "3"}
+    fix = {"diagnosis": "count the radios", "decision": "steps", "steps": [
+        {"step": "Make sure 3 sizes are listed", "op": "verify_count", "target": "radios", "value": "2"},
+        {"step": "Make sure toppings are listed", "op": "verify_count", "target": "checkboxes", "value": "at least 1"}]}
+    def llm(prompt):
+        if prompt.startswith("Convert"):
+            return json.dumps({"steps": [{"step": "Open", "op": "open", "value": f"{site}/pizza.html"}, first]})
+        return json.dumps(fix) if prompt.startswith("A test runner is running") else "0"
+    res = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0).run(
+        page, "1. Open the page\n2. Make sure 3 sizes are listed")
+    assert any("replan" in e and "2 new step" in e for e in res.events), res.events
+
+
+def test_a_word_that_only_describes_the_thing_is_not_the_text_the_case_demands(page, site):
+    """"an error message is shown" planned as the text "error": the repair may check the message the page really shows."""
+    first = {"step": "Make sure an error message is shown", "op": "verify_text", "value": "error"}
+    fix = {"diagnosis": "the page shows its own wording", "decision": "steps", "steps": [
+        {"step": "Make sure an error message is shown", "op": "verify_text", "value": "Size"}]}
+
+    def llm(prompt):
+        if prompt.startswith("Convert"):
+            return json.dumps({"steps": [{"step": "Open", "op": "open", "value": f"{site}/pizza.html"}, first]})
+        return json.dumps(fix) if prompt.startswith("A test runner is running") else "0"
+    res = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0).run(
+        page, "1. Open the page\n2. Make sure an error message is shown")
+    assert res.passed, res.log
