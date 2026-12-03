@@ -1,0 +1,26 @@
+Title: Checkout form shows an error for each empty field
+1. Open the Swag Labs login page
+2. Log in with the username standard_user and the password secret_sauce
+3. Add Sauce Labs Backpack to the cart
+4. Open the cart
+5. Make sure Sauce Labs Backpack is in the cart
+6. Click Checkout
+7. Make sure the first name, last name and postal code fields are empty
+8. Click Continue without filling anything
+9. Make sure the error "Error: First Name is required" is shown
+10. Type John in the first name field
+11. Click Continue
+12. Make sure the error "Error: Last Name is required" is shown
+13. Make sure the first name field still contains John
+14. Type Smith in the last name field
+15. Click Continue
+16. Make sure the error "Error: Postal Code is required" is shown
+17. Make sure the last name field still contains Smith
+18. Close the error message
+19. Make sure the error message is gone
+20. Type 12345 in the postal code field
+21. Click Continue
+22. Make sure the checkout overview page is shown
+23. Make sure Sauce Labs Backpack is listed in the overview
+24. Click Cancel
+25. Make sure the Products page is shown

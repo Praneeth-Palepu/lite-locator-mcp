@@ -1,0 +1,17 @@
+Title: Practice test login: positive and negative
+1. Open the Test login page
+2. Make sure the Username and Password fields are empty
+3. Type the username incorrectUser and the password Password123
+4. Click Submit
+5. Make sure the error "Your username is invalid!" is shown
+6. Clear the Username field and type student
+7. Clear the Password field and type incorrectPassword
+8. Click Submit
+9. Make sure the error "Your password is invalid!" is shown
+10. Clear the Password field and type Password123
+11. Click Submit
+12. Make sure the page address contains logged-in-successfully
+13. Make sure the page says Congratulations
+14. Make sure the Log out button is shown
+15. Click Log out
+16. Make sure the Submit button is shown again

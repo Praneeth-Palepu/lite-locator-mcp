@@ -1,0 +1,10 @@
+Title: User manages a to-do list
+1. Open the to-do app
+2. Add three tasks: buy milk, write report, call mom
+3. Make sure all three are in the list and the counter says 3 items left
+4. Mark the report task as done and check the counter now says 2 items left
+5. Show only the active tasks and make sure the finished one is hidden
+6. Show only the completed tasks and make sure only the report task is there
+7. Rename the milk task to buy oat milk and check the new name appears
+8. Delete the call mom task and check it is gone
+9. Show all tasks again, clear the completed ones and check only the milk task is left

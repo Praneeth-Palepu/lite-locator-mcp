@@ -345,7 +345,7 @@ class Locator:
         lines = [f'{h["rank"]}. {h["doc"]}\n   locator: {h["locator"]}' for h in hits]
         return hits, lines
 
-    def find(self, page_or_snapshot, step, max=None, verify=True, max_elements=1500, details=None):
+    def find(self, page_or_snapshot, step, max=None, verify=True, max_elements=1500, details=None, roles=None):
         """Shortlist for one step. page_or_snapshot: a Playwright sync Page, or Playwright MCP snapshot text.
         verify: check each locator on the live page and fall back (card-scoped, then positional) when not unique.
         details: for snapshot text, DOM attributes of buttons / links (snapshot.DETAILS_JS) to describe unnamed ones."""
@@ -355,6 +355,8 @@ class Locator:
         if inspect.iscoroutinefunction(page.evaluate):
             raise TypeError("async Playwright page: use `await locator.afind(page, step)`")
         els = _extract_sync(page, max_elements)
+        if roles:       # only elements that can take the action (a sort list among 60 product buttons)
+            els = [e for e in els if e.get("role") in roles]
         _listeners_sync(page, [e for e in els if not e.get("frame")])
         docs = [doc(e) for e in els]
         if not els:
@@ -477,6 +479,19 @@ def _match_option(opts, value):
     for lab, _ in opts:
         if v and v.lower() in lab.lower():
             return {"label": lab}
+    # the words of the wish, without filler, against the words of each label ("price from low to high" -> "Price (low to
+    # high)"): the label that holds all of them; ties go to the one with the fewest extra words
+    stop = {"the", "a", "an", "by", "from", "of", "in", "and", "option", "sort", "order", "choose", "select"}
+    toks = lambda t: [w for w in re.findall(r"[a-z0-9]+", t.lower()) if w not in stop]      # noqa: E731
+
+    def in_order(want, have):       # the wish's words appear in the label in the same order
+        it = iter(have)
+        return all(w in it for w in want)
+    want = toks(v)
+    if want:
+        fits = [(len(toks(lab)) - len(want), lab) for lab, _ in opts if in_order(want, toks(lab))]
+        if fits:
+            return {"label": min(fits)[1]}
     return {"label": value}
 
 

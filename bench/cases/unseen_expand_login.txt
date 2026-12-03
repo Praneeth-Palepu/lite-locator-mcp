@@ -1,0 +1,12 @@
+Title: Secure area login and logout
+1. Open the Test Login page
+2. Type the username practice and the password wrongpassword and click Login
+3. Make sure an error says the password is invalid
+4. Type the username wronguser and the password SuperSecretPassword! and click Login
+5. Make sure an error says the username is invalid
+6. Type the username practice and the password SuperSecretPassword! and click Login
+7. Make sure the page says You logged into a secure area!
+8. Make sure a Logout button is shown
+9. Click Logout
+10. Make sure the page says You logged out of the secure area!
+11. Make sure the Login button is shown again

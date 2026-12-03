@@ -1,0 +1,19 @@
+Title: The web form starts with the expected defaults
+1. Open the Selenium web form page
+2. Make sure the Text input field is empty
+3. Make sure the Password field is empty
+4. Make sure the Textarea is empty
+5. Make sure the Disabled input is disabled
+6. Make sure the Read-only input contains the text Readonly input
+7. Make sure the Checked checkbox is checked
+8. Make sure the Default checkbox is not checked
+9. Make sure the Checked radio is selected
+10. Make sure the Default radio is not selected
+11. Tick the Default checkbox
+12. Make sure the Default checkbox is checked
+13. Untick the Checked checkbox
+14. Make sure the Checked checkbox is not checked
+15. Select Two from the Dropdown
+16. Make sure the Dropdown shows Two
+17. Click the Default radio
+18. Make sure the Default radio is selected and the Checked radio is not selected

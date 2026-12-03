@@ -1,0 +1,18 @@
+{
+ "todo": "https://todomvc.com/examples/react/dist/",
+ "books": "https://books.toscrape.com",
+ "internet": "https://the-internet.herokuapp.com",
+ "pydocs": "https://docs.python.org/3/",
+ "datatable": "https://datatables.net/examples/basic_init/zero_configuration.html",
+ "frames": "https://the-internet.herokuapp.com",
+ "sauce_login_empty_user": "https://www.saucedemo.com",
+ "sauce_login_wrong_and_locked": "https://www.saucedemo.com",
+ "sauce_cart_add_remove": "https://www.saucedemo.com",
+ "sauce_checkout_errors": "https://www.saucedemo.com",
+ "sauce_full_purchase": "https://www.saucedemo.com",
+ "selenium_form_defaults": "https://www.selenium.dev/selenium/web/web-form.html",
+ "selenium_form_submit": "https://www.selenium.dev/selenium/web/web-form.html",
+ "unseen_ptau_login": "https://practicetestautomation.com/practice-test-login/",
+ "unseen_expand_login": "https://practice.expandtesting.com/login",
+ "unseen_orangehrm": "https://opensource-demo.orangehrmlive.com/web/index.php/auth/login"
+}

@@ -1,0 +1,15 @@
+Title: Login with wrong credentials and with a locked-out user
+1. Open the Swag Labs login page
+2. Type the username wrong_user and the password wrong_pass and click Login
+3. Make sure the error says "Username and password do not match any user in this service"
+4. Make sure the username field still contains wrong_user
+5. Close the error message
+6. Clear the username field and type locked_out_user, then type secret_sauce as the password
+7. Click the Login button
+8. Make sure the error says "Sorry, this user has been locked out."
+9. Make sure the Products page is not shown
+10. Clear the username field and type standard_user
+11. Click the Login button
+12. Make sure the Products page is shown
+13. Open the menu and click Logout
+14. Make sure the Login button is shown again

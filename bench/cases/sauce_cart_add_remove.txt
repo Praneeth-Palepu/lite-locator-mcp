@@ -1,0 +1,21 @@
+Title: Add and remove products and check the cart badge
+1. Open the Swag Labs login page
+2. Log in with the username standard_user and the password secret_sauce
+3. Make sure the Products page is shown and the cart has no badge
+4. Add Sauce Labs Backpack to the cart
+5. Make sure the cart badge shows 1
+6. Add Sauce Labs Bolt T-Shirt to the cart
+7. Make sure the cart badge shows 2
+8. Add Sauce Labs Bike Light to the cart
+9. Make sure the cart badge shows 3
+10. Make sure the button for Sauce Labs Backpack now says Remove
+11. Remove Sauce Labs Bolt T-Shirt from the products page
+12. Make sure the cart badge shows 2
+13. Open the cart
+14. Make sure the cart lists Sauce Labs Backpack and Sauce Labs Bike Light
+15. Make sure Sauce Labs Bolt T-Shirt is not in the cart
+16. Remove Sauce Labs Bike Light from the cart
+17. Make sure the cart badge shows 1
+18. Click Continue Shopping
+19. Make sure the Products page is shown
+20. Make sure the button for Sauce Labs Bike Light says Add to cart again

@@ -23,7 +23,7 @@
     const cs = getComputedStyle(el);
     if (cs.visibility === 'hidden' || cs.display === 'none') return false;
     // a styled checkbox / radio / switch is often an invisible input laid over its label: Playwright still clicks it
-    if (el.matches && el.matches('input[type=checkbox],input[type=radio]')) return true;
+    if (el.matches && el.matches('input[type=checkbox],input[type=radio],select,input[type=file]')) return true;      // select: a transparent list over its label
     return parseFloat(cs.opacity || '1') > 0.05;
   };
   const role = (el) => {

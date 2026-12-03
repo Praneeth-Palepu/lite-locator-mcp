@@ -1,0 +1,8 @@
+Title: Developer looks up the Python docs
+1. Open the Python documentation
+2. Search for dataclasses and open the dataclasses module page
+3. Check the page explains the dataclass decorator
+4. Find the section about default values for fields and jump to it
+5. Go to the tutorial from the documentation home and open the section on data structures
+6. Check there is a part about lists and a part about dictionaries
+7. Switch the documentation to an older Python version and make sure the page still loads with that version shown

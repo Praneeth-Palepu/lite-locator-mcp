@@ -1,0 +1,7 @@
+Title: Analyst works with a data table
+1. Open the table example
+2. Search for Tokyo and check that only Tokyo rows are shown and the info says it is filtered from 57 total entries
+3. Clear the search again
+4. Sort the table by age and check the Age column is marked as sorted
+5. Show 25 entries per page and check the info says Showing 1 to 25 of 57 entries
+6. Go to page 2 and check the info says Showing 26 to 50 of 57 entries

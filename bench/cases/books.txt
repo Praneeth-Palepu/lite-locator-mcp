@@ -1,0 +1,9 @@
+Title: Reader browses an online bookshop catalogue
+1. Open the bookshop
+2. Look at the Travel category and make sure it has books listed
+3. Open the first book in that category and check it shows a price and says it is in stock
+4. Go back to the category and use the sidebar to open the Mystery category
+5. Make sure the Mystery page lists books and the heading says Mystery
+6. Open any book from there and check it has a title, a price and a description
+7. Go back to the home page using the Home link and check the full catalogue is shown
+8. Move on to the next page of results and make sure the second page is showing

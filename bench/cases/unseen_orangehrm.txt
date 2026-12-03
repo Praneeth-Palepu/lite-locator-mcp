@@ -1,0 +1,12 @@
+Title: Log in to OrangeHRM and open the PIM module
+1. Open the OrangeHRM login page
+2. Type the username Admin and the password wrong123 and click Login
+3. Make sure the error "Invalid credentials" is shown
+4. Type the username Admin and the password admin123 and click Login
+5. Make sure the Dashboard page is shown
+6. Make sure the side menu has an item called PIM
+7. Click PIM in the side menu
+8. Make sure the page shows Employee Information
+9. Make sure the Employee Name search field is empty
+10. Click the user menu in the top right and choose Logout
+11. Make sure the Login button is shown

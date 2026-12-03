@@ -85,3 +85,50 @@ class LiteRanker:
         x = cut_features(np.sort(lg)[::-1])
         h = np.maximum(0, w["net_0_weight"] @ x + w["net_0_bias"])
         return CUTS[int(np.argmax(w["net_2_weight"] @ h + w["net_2_bias"]))]
+
+
+class GroupMatcher:
+    """Matches a phrase ("jobs listed", "todo items in the list") to one of a page's repeated groups. A small embedding model
+    (33 MB int8) fine-tuned on Haiku-written phrasings of real pages' groups; evaluated on whole sites it never saw: 76% top-1
+    overall and 96% on the half of the cases where its margin over the second-best group is at least MARGIN. Below the margin
+    the caller must not trust it."""
+    PREFIX = "Represent this sentence for searching relevant passages: "
+    MARGIN = 0.11
+    FLOOR = 0.40        # the best group must also match the phrase in absolute terms: "cart badge" names no group
+
+    def __init__(self, home=None):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+        self.home = Path(home or bundle_dir())
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = max(1, (os.cpu_count() or 2) // 2)
+        self.sess = ort.InferenceSession(str(self.home / "grp.onnx"), so, providers=["CPUExecutionProvider"])
+        self.tok = Tokenizer.from_file(str(self.home / "grp_tokenizer.json"))
+        self.tok.enable_truncation(max_length=64)
+        self.tok.enable_padding(pad_id=0, pad_token="[PAD]")
+
+    @staticmethod
+    def available(home=None):
+        return (Path(home or bundle_dir()) / "grp.onnx").exists()
+
+    def embed(self, texts):
+        encs = self.tok.encode_batch(texts)
+        feed = {"input_ids": np.array([e.ids for e in encs], dtype=np.int64),
+                "attention_mask": np.array([e.attention_mask for e in encs], dtype=np.int64),
+                "token_type_ids": np.array([e.type_ids for e in encs], dtype=np.int64)}
+        v = self.sess.run(None, feed)[0]
+        return v / np.linalg.norm(v, axis=1, keepdims=True).clip(1e-12)
+
+    def scores(self, phrase, docs):
+        return self.embed(docs) @ self.embed([self.PREFIX + phrase])[0]
+
+    def best(self, phrase, docs):
+        """(index, margin) of the best doc, or (None, 0) when even the best one matches the phrase too weakly (a phrase that
+        names none of the groups). margin = its score minus the next best (its own score when there is only one doc)."""
+        if not docs:
+            return None, 0.0
+        s = self.scores(phrase, docs)
+        o = np.argsort(-s)
+        if s[o[0]] < self.FLOOR:
+            return None, 0.0
+        return int(o[0]), float(s[o[0]] - (s[o[1]] if len(o) > 1 else 0.0))

@@ -1,0 +1,13 @@
+Title: Submit the web form with values
+1. Open the Selenium web form page
+2. Type Hello in the Text input
+3. Type secret123 in the Password field
+4. Type A note for the tester in the Textarea
+5. Make sure the Text input contains Hello
+6. Select Three from the Dropdown
+7. Tick the Default checkbox
+8. Click Submit
+9. Make sure the page says Form submitted
+10. Make sure the page says Received!
+11. Go back to the form
+12. Make sure the Text input is still there on the form

@@ -1,0 +1,9 @@
+Title: Tester walks through a practice site's features
+1. Open the practice site
+2. Log in with the form login example using tomsmith and SuperSecretPassword!
+3. Make sure the secure area appears with a success message, then log out and check the login page is back
+4. Go to the checkboxes example, tick the first box and make sure it is ticked while the second stays as it was
+5. Go to the dropdown example and choose Option 2, check it is selected
+6. Go to the add and remove elements example, add three elements and check three Delete buttons show up
+7. Remove one of them and make sure two are left
+8. Go to the dynamic loading example 1, start it and make sure Hello World appears once loading is done

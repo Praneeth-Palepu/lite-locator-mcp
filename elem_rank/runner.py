@@ -214,11 +214,22 @@ def _words(t):
     return " " + re.sub(r"[\W_]+", " ", t.lower()).strip() + " "
 
 
+def _with_particle(target, name):
+    """"Log" in "Log in button" is half a name: the phrase "Log in" (a short lowercase word after it) is the other form."""
+    m = re.search(re.escape(name) + r"\s+([a-z]{1,3})\b", target or "")
+    return f"{name} {m[1]}" if m else name
+
+
 def _has_name(doc, name):
     """Is `name` what this element is: its own name, or, for an element with only a generic name ("Add to cart"), the
     item it belongs to (its card's heading)?  Compared as words, so spelling differences in punctuation do not matter."""
     card = re.search(r" \| card: ([^|]*)", doc)
-    return _words(name) in _words(_own(doc) + " " + (card[1] if card else ""))
+    have = _own(doc) + " " + (card[1] if card else "")
+    if _words(name) in _words(have):
+        return True
+    # "Log in" / "Login", "e-mail" / "email", "check out" / "checkout": one word or two, the same name
+    squash = lambda t: re.sub(r"[^a-z0-9]+", "", t.lower())      # noqa: E731
+    return len(squash(name)) >= 4 and squash(name) in squash(have)
 
 
 def _name(doc):
@@ -355,6 +366,7 @@ class TestRunner:
         self.case_text = ""
         self._case, self.events, self.assumed, self._form_on = "", [], [], False
         self.llm, self.loc, self.margin, self.strict, self.wait = llm, locator or Locator(), margin, strict, wait
+        self._grp = None
         self.planner, self.usage, self.last_change, self.dialogs = planner or llm, {}, "", []
         self._switch = None     # the tab the run moves to after the current step
         self.vars, self.vars_planned, self._declared = {}, set(), set()     # values saved from the page (save step)
@@ -624,6 +636,10 @@ class TestRunner:
                 note = "The fields just filled are in a form; a step like this usually submits that form.\n"
         if op in FIT:   # typing needs a text box, check a checkbox …: only elements that can take the action
             hits = [h for h in hits if h["role"] in FIT[op]]
+            if not hits:
+                # the step's words rank other things higher ("Sort the products by price" finds products, not the one sort
+                # list): look among every element that can take this action, however far down the ranking it is
+                hits = [h for h in self.loc.find(page, q, max=8, roles=FIT[op]) if h["locator"] not in exclude]
         if op in ("type", "type_keys") and len(hits) > 1 and not re.search(r"header|navbar|site|top|menu", s["step"], re.I):
             chrome = ("header", "banner", "nav", "navigation")      # the page's own field before the site-wide search box
             def top(h):
@@ -643,7 +659,9 @@ class TestRunner:
             names = []      # "the first book in the Mystery category": a position in a list, not a name to find
             if hits and (hits[0].get("element") or {}).get("_ord") and not note:
                 return hits[0], "library"       # the list's nth item, picked by position: no question to ask
-        if names and not note and not any(all(_has_name(h["doc"], n) for n in names) for h in hits):
+        tgt = s.get("target") or ""
+        has = lambda doc, n: _has_name(doc, n) or _has_name(doc, _with_particle(tgt, n))      # noqa: E731
+        if names and not note and not any(all(has(h["doc"], n) for n in names) for h in hits):
             # it is not on the page (yet): wait / open something first, don't guess
             return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
         if not self.strict and not note:
@@ -652,7 +670,7 @@ class TestRunner:
                 return exact, "library"
             sc = [h["score"] for h in hits]
             fits = op not in FIT or hits[0]["role"] in FIT[op]
-            if names and not all(_has_name(hits[0]["doc"], n) for n in names):
+            if names and not all(has(hits[0]["doc"], n) for n in names):
                 fits = False    # the top match is not the thing the step names ("Hammer" filter for "Claw Hammer")
             if fits and hits[0]["matches"] == 1 and (len(sc) == 1 or sc[0] - sc[1] >= self.margin):
                 return hits[0], "library"
@@ -770,15 +788,25 @@ class TestRunner:
                 v = urljoin(self.base_url, str(v or ""))
             if not re.match(r"https?://", str(v or "")):
                 return False, "no address to open: write the site's URL in the test case or pass base_url=...", "-"
-            page.goto(v, wait_until="domcontentloaded")
+            long = max(30000, int(self.action_timeout * 3000))      # a slow server is not a failed test
+            try:
+                page.goto(v, wait_until="domcontentloaded", timeout=long)
+            except Exception as e:
+                if "Timeout" not in str(e):
+                    raise
+                page.goto(v, wait_until="commit", timeout=long)      # once more: the first byte is enough to start
+                page.wait_for_load_state("domcontentloaded", timeout=long)
             self._settle(page)
             lines.append(f"await page.goto({_q(v)});")
             lines.append("await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});")
             return True, "opened", "-"
         if op in ("back", "press"):
-            page.go_back(wait_until="domcontentloaded") if op == "back" else page.keyboard.press(v or "Enter")
+            # "Control+a" selects all on Windows and Linux but moves the caret on a Mac: the editing shortcuts are written
+            # with ControlOrMeta, so the same step (and the exported script) works on every machine
+            key = re.sub(r"^(?:Control|Ctrl|Cmd|Command|Meta)\+(?=[acvxzyACVXZY]$)", "ControlOrMeta+", v or "Enter")
+            page.go_back(wait_until="domcontentloaded") if op == "back" else page.keyboard.press(key)
             self._settle(page)
-            lines.append("await page.goBack();" if op == "back" else f"await page.keyboard.press({_q(v or 'Enter')});")
+            lines.append("await page.goBack();" if op == "back" else f"await page.keyboard.press({_q(key)});")
             if op == "back":
                 lines.append(f"await expect(page).toHaveTitle({_q(page.title())});")
             return True, op, "-"
@@ -825,6 +853,19 @@ class TestRunner:
                 if ok:
                     lines[-1] = f"await expect(page.locator('body')).toContainText({_q(v)});"
                     return True, "visible (across elements)", "-"
+            if not ok and not re.search(r"[\"“'‘]\s*" + re.escape(v.strip()), self.case_text):
+                # the plan wrote "checkout overview", the page says "Checkout: Overview": the same words, other punctuation
+                # (a value the case quotes must match exactly; this is only for wording the case does not quote)
+                words = re.findall(r"[A-Za-z0-9]+", v)
+                try:
+                    body = re.sub(r"[^a-z0-9]+", " ", page.locator("body").inner_text().lower())
+                except Exception:
+                    body = ""
+                if len(words) >= 2 and " " + " ".join(w.lower() for w in words) + " " in " " + body + " ":
+                    pat = r"[\W_]+".join(re.escape(w) for w in words)
+                    lines[-1] = f"await expect(page.locator('body')).toContainText(new RegExp({_q(pat)}, 'i'));"
+                    self.assumed.append(s.get("step"))
+                    return True, "visible (same words, other punctuation)", "-"
             if not ok and not re.search(r"\d", v):
                 m = re.fullmatch(r"(?:a|an|the|some|any)\s+([A-Za-z][\w -]{2,30})", v.strip(), re.I)
                 quoted = re.search(r"[\"“'‘]\s*" + re.escape(v.strip()), self.case_text)
@@ -1318,6 +1359,86 @@ class TestRunner:
         except Exception:
             return None
 
+    def _heal_group(self, page, mem):
+        """A group remembered in the plan (its selector and what it looked like). The selector if it still finds something
+        visible; else the group on this page that looks most like the remembered one (a renamed class, a moved list), when
+        the bundled matcher is clearly sure. None: the caller starts again from the phrase."""
+        try:
+            if page.locator(mem["css"]).filter(visible=True).count() > 0:
+                return dict(css=mem["css"], where="", sample="")
+        except Exception:  # noqa: S110 - a selector that no longer parses: heal below
+            pass
+        if self._grp is None:
+            self._match_group(page, "x")
+        if not self._grp:
+            return None
+        groups = self._groups(page)
+        if not groups:
+            return None
+        e = self._grp.embed([self._group_doc(g) for g in groups] + [mem["doc"]])
+        sc = e[:-1] @ e[-1]
+        o = sc.argsort()[::-1]
+        if sc[o[0]] < 0.4 or (len(o) > 1 and sc[o[0]] - sc[o[1]] < 0.1):
+            return None
+        g = groups[int(o[0])]
+        self.events.append(f"healed: the group {mem['css']!r} is gone; the page's {g['css']!r} looks like it")
+        return g
+
+    @staticmethod
+    def _group_doc(g):
+        """What the matcher sees of a group; keep identical to training/group_data.doc_of."""
+        css = g["css"].replace(".", " ").replace("#", " ").replace(">", " ")
+        return f"{g['where']} list of {css}: {g['sample']}"
+
+    def _match_group(self, page, phrase):
+        """The page's repeated group that `phrase` names, chosen by the bundled matcher, or None when it is not sure (its
+        margin over the next group is below GroupMatcher.MARGIN) or the bundle has no matcher."""
+        if self._grp is None:
+            from .lite import GroupMatcher
+            home = getattr(getattr(self.loc, "rk", None), "home", None)
+            try:
+                self._grp = GroupMatcher(home) if GroupMatcher.available(home) else False
+            except Exception:
+                self._grp = False
+        if not self._grp:
+            return None
+        groups = self._groups(page)
+        if not groups:
+            return None
+        i, margin = self._grp.best(phrase, [self._group_doc(g) for g in groups])
+        return groups[i] if i is not None and margin >= self._grp.MARGIN else None
+
+    LIST_JS = """(words) => {
+      const skip = 'nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo]';
+      const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const css = (e) => { if (e.id && /^[A-Za-z][\\w-]*$/.test(e.id)) return e.tagName.toLowerCase() + '#' + e.id;
+        const c = [...e.classList].filter(x => /^[A-Za-z_][\\w-]*$/.test(x)).slice(0, 2).map(x => '.' + x).join('');
+        return e.tagName.toLowerCase() + c; };
+      let best = null;
+      for (const c of document.querySelectorAll('ul,ol,tbody,[role=list],[role=grid],[role=listbox],[role=rowgroup]')) {
+        if (c.closest(skip) || !seen(c) && ![...c.children].some(seen)) continue;
+        const kids = [...c.children];
+        if (kids.length < 1) continue;
+        const tags = new Set(kids.map(k => k.tagName.toLowerCase()));
+        const attrs = (c.id + ' ' + c.className + ' ' + (c.getAttribute('aria-label') || '')).toLowerCase();
+        const hit = words.filter(w => attrs.includes(w)).length;
+        const key = [hit, kids.length];
+        if (!best || key[0] > best.key[0] || (key[0] === best.key[0] && key[1] > best.key[1]))
+          best = { key, sel: css(c), item: tags.size === 1 ? [...tags][0] : '*' };
+      }
+      return best ? { css: best.sel + ' > ' + best.item, named: best.key[0] > 0 } : null;
+    }"""
+
+    @classmethod
+    def _list_items(cls, page, words):
+        """{css, named} for the items of the page's main list or table body (outside navigation, header, footer, sidebars),
+        chosen by the words that name it (an id, class or label that holds "todo"), else the longest one; named says a
+        word matched. For counts of things a page has no role or exact text for: "todo items in the list", "results"."""
+        try:
+            return page.evaluate(cls.LIST_JS, [w for w in words if len(w) > 2])
+        except Exception:
+            return None
+
     def _op_verify_count(self, page, s, v, lines):
         """verify_count(target, value): how many visible elements there are. target is a kind of element (rows, links,
         buttons, headings, images, checkboxes, options, tabs, list items, cells) or a text; value is N, "at least N"
@@ -1332,7 +1453,10 @@ class TestRunner:
         words = key.split()
         by_state = False
         state = {"checked": True, "ticked": True, "selected": True, "unchecked": False, "unticked": False}
-        if len(words) > 1 and words[-1] in COUNT_ROLES and words[-1] != "link" and all(w in state for w in words[:-1]) \
+        if t.lower().startswith("css:"):       # a group the page showed in an earlier answer: count exactly that
+            css = t[4:].strip()
+            sel, code, words, by_state = page.locator(css), f"page.locator({_q(css)})", [], True
+        elif len(words) > 1 and words[-1] in COUNT_ROLES and words[-1] != "link" and all(w in state for w in words[:-1]) \
                 and len({state[w] for w in words[:-1]}) == 1:
             on = state[words[0]]        # "checked checkboxes": a state of the element, not a name it has
             rl = COUNT_ROLES[words[-1]]
@@ -1347,6 +1471,29 @@ class TestRunner:
         else:
             sel, code = page.get_by_text(t), f"page.getByText({_q(t)})"
         by_role = len(words) > 1 and words[-1] in COUNT_ROLES
+        negated = bool(re.search(r"\b(?:non|not|other|except|excluding|without)\b|^no-|\bnon-", t, re.I))
+        listy = re.search(r"\b(?:items?|tasks?|todos?|entr(?:y|ies)|results?|records?|lines?|elements?|list|rows?)\b", t, re.I)
+        scoped = False
+        mem = s.get("_group")
+        if mem and not negated and not by_state:
+            g = self._heal_group(page, mem)      # a group this step used before: the same one, or the page's look-alike now
+            if g:
+                sel, code, by_role, scoped = page.locator(g["css"]), f"page.locator({_q(g['css'])})", False, True
+                lines.append(f"// group for {t!r}: {g['css']}")
+        if not scoped and not negated and not by_state and key not in COUNT_ROLES \
+                and sel.filter(visible=True).count() == 0:
+            g = self._match_group(page, t)       # a phrase no word list knows: the bundled matcher names the group
+            if g:
+                sel, code, by_role, scoped = page.locator(g["css"]), f"page.locator({_q(g['css'])})", False, True
+                lines.append(f"// group for {t!r}: {g['css']} ({g['where']}, e.g. {g['sample'][:30]!r})")
+                s["_group"] = dict(css=g["css"], doc=self._group_doc(g), phrase=t)      # kept in the plan: a later run heals it
+        if not scoped and listy and not negated and not by_state and key not in COUNT_ROLES and sel.filter(visible=True).count() == 0:
+            found = self._list_items(page, [w for w in re.findall(r"[a-z]+", t.lower())
+                                            if w not in ("item", "items", "task", "tasks", "list", "the", "in", "visible")])
+            group = None if (found and found["named"]) else self._item_group(page, key)
+            css = group or (found or {}).get("css")
+            if css:      # "todo items in the list": the page's main list, by the words that name it
+                sel, code, by_role, scoped = page.locator(css), f"page.locator({_q(css)})", False, True
         if by_role and sel.filter(visible=True).count() == 0:
             # "non-Tokyo rows": the words before the role are a name no element has (or a condition the runner cannot
             # evaluate). Counting some other repeated group instead would give a number that means nothing.
@@ -1354,10 +1501,20 @@ class TestRunner:
             return False, (f"cannot count {t!r}: no {words[-1]} is named {' '.join(words[:-1])!r} "
                            f"(the page has {total} {words[-1]} elements in all). Count what the page shows by name, "
                            "or count all of them and check a named one separately"), "-"
-        if key not in COUNT_ROLES and not by_role and not by_state and sel.filter(visible=True).count() == 0:
+        if key not in COUNT_ROLES and not by_role and not by_state and not scoped and (listy or t.lower().endswith("s")) and sel.filter(visible=True).count() == 0:
             css = self._item_group(page, key)      # "book items", "products": the page's main repeated item
             if css:
                 sel, code = page.locator(css), f"page.locator({_q(css)})"
+        if rel == "=" and n == 0 and not scoped and not by_state and sel.filter(visible=True).count() == 0:
+            # "the cart has no badge": nothing to count, so check the page really has no such element (found by name by the
+            # ranker), instead of failing on a phrase no group answers to
+            w = [x for x in re.findall(r"[a-z0-9]+", t.lower()) if x not in ("the", "no", "a", "an", "any", "number", "of")]
+            seen = [h for h in self.loc.find(page, t, max=5) if w and all(x in _words(h["doc"]).split() for x in w)]
+            if seen:
+                return False, f"expected none, but the page has {seen[0]['doc'][:100]!r}", "-"
+            self.assumed.append(s.get("step"))
+            lines.append(f"// nothing on the page matches {t!r}; expected none")
+            return True, f"no element on the page matches {t!r}", "-"
         ok_of = {"=": lambda c: c == n, "at least": lambda c: c >= n, ">=": lambda c: c >= n,
                  "at most": lambda c: c <= n, "<=": lambda c: c <= n, ">": lambda c: c > n, "<": lambda c: c < n}[rel]
         got = [0]
@@ -1378,6 +1535,45 @@ class TestRunner:
             return True, f"{got[0]} found ({rel} {n})", "-"
         return False, f"found {got[0]}, expected {rel} {n}. {self._census(page)}", "-"
 
+    GROUPS_JS = """() => {
+      const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const css = (e) => { if (e.id && /^[A-Za-z][\\w-]*$/.test(e.id)) return e.tagName.toLowerCase() + '#' + e.id;
+        const c = [...e.classList].filter(x => /^[A-Za-z_][\\w-]*$/.test(x)).slice(0, 2).map(x => '.' + x).join('');
+        return e.tagName.toLowerCase() + c; };
+      const where = (e) => e.closest('nav,[role=navigation]') ? 'nav' : e.closest('header,[role=banner]') ? 'header'
+        : e.closest('footer,[role=contentinfo]') ? 'footer' : e.closest('aside') ? 'sidebar' : 'main';
+      const out = [], seenSel = new Set();
+      for (const p of document.querySelectorAll('body *')) {
+        const kids = [...p.children];
+        if (kids.length < 1 || ['SCRIPT', 'STYLE', 'SELECT', 'OPTION', 'HEAD'].includes(p.tagName)) continue;
+        const byTag = {};
+        for (const k of kids) { const t = k.tagName.toLowerCase() + ([...k.classList][0] ? '.' + [...k.classList][0] : '');
+          (byTag[t] = byTag[t] || []).push(k); }
+        for (const [t, ks] of Object.entries(byTag)) {
+          const vis = ks.filter(seen);
+          if (ks.length < 2 && !['UL', 'OL', 'TBODY'].includes(p.tagName)) continue;
+          if (!ks[0].textContent.trim() && !ks[0].querySelector('img,input')) continue;
+          const sel = css(p) + ' > ' + t;
+          if (seenSel.has(sel)) continue;
+          seenSel.add(sel);
+          out.push({ css: sel, visible: vis.length, total: ks.length, where: where(p),
+                     sample: ((vis[0] || ks[0]).textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40) });
+        }
+      }
+      out.sort((a, b) => (a.where === 'main' ? 0 : 1) - (b.where === 'main' ? 0 : 1) || b.total - a.total);
+      return out.slice(0, 8);
+    }"""
+
+    @classmethod
+    def _groups(cls, page):
+        """The page's repeated groups (a list's items, a table's rows, a grid's cards), each with a selector the page
+        really has, how many are visible, where it sits and a sample of its text. A count whose words the runner does not
+        know is answered by choosing from this, not by guessing the words."""
+        try:
+            return page.evaluate(cls.GROUPS_JS)
+        except Exception:
+            return []
+
     @staticmethod
     def _census(page):
         """What a count could be made of: how many visible elements of each kind the page has. A count that found nothing
@@ -1390,7 +1586,11 @@ class TestRunner:
                 c = 0
             if c:
                 out.append(f"{c} {name}")
-        return "Visible on the page: " + (", ".join(out) or "nothing countable") + "."
+        groups = TestRunner._groups(page)
+        g = "; ".join(f"css: {x['css']} ({x['visible']} visible of {x['total']}, {x['where']}, e.g. {x['sample']!r})"
+                      for x in groups[:6])
+        return ("Visible on the page: " + (", ".join(out) or "nothing countable") + "."
+                + (f" Repeated groups (to count one, give its selector as the target): {g}." if g else ""))
 
     # ---------- tabs ----------
     def _record_with_tab(self, page, tabs_before, line, lines):
@@ -1643,7 +1843,7 @@ class TestRunner:
                 c = int(got.get("candidate"))
             except (TypeError, ValueError):
                 c = 0
-            if 0 < c <= len(found) and s.get("op") in ACTION:
+            if 0 < c <= len(found) and (s.get("op") in ACTION or s.get("op") == "verify_value"):
                 self._attempts[-1] += f"; wrote: the same step on element {c}"
                 again = dict(s, _pin=found[c - 1]["locator"], _repair=True)
                 again.pop("_healed", None)
@@ -1662,8 +1862,8 @@ class TestRunner:
         # an expected value the case states is locked; a descriptive phrase ("a price and") is a fragment of the sentence
         # the planner mistook for a value, and may be corrected
         stated = _words(old) in _words(case) and not re.match(r"\s*(?:a|an|the|some|any)\b", old, re.I)
-        if why.startswith("cannot count"):
-            stated = False      # the case's claim was never countable as written; the number was the planner's own
+        if why.startswith(("cannot count", "found 0")):
+            stated = False      # the phrase named nothing countable: the number was the planner's own, not the case's claim
         if check:
             # a repaired check may start with the steps that make it possible (type into the right field, open the
             # panel), but the checks in it must expect what the case states: the same value, or a value the case itself
@@ -1865,6 +2065,21 @@ class TestRunner:
             lines.append(f"await expect({js}){'' if want else '.not'}.toBeChecked();")
             return got, ("is checked" if want else "is not checked") if got else \
                 f"expected {'checked' if want else 'unchecked'}", "-"
+        w = re.sub(r"[\s_-]+", "", st)
+        if w in ("disabled", "enabled", "readonly", "editable") and re.search(w[:4] + r"\w*", re.sub(r"[-_]", "", text), re.I):
+            # a control's state ("the Disabled input is disabled"), not text it shows
+            hit, who = self.pick(page, s, "verify")
+            if not hit:
+                return False, "element not found", who
+            js, lv = self.code_loc(page, hit, s["step"])
+            neg = bool(re.search(r"\b(?:not|isn't|is no longer|never)\b", text, re.I))
+            check = {"disabled": ("toBeDisabled", lambda: lv.is_disabled()),
+                     "enabled": ("toBeEnabled", lambda: lv.is_enabled()),
+                     "editable": ("toBeEditable", lambda: lv.is_editable()),
+                     "readonly": ("toHaveJSProperty('readOnly', true)", lambda: bool(lv.evaluate("e => e.readOnly")))}[w]
+            ok = self._until(lambda: check[1]() != neg)
+            lines.append(f"await expect({js}){'.not' if neg else ''}.{check[0] if '(' in check[0] else check[0] + '()'};")
+            return ok, f"is {'not ' if neg else ''}{w}" if ok else f"expected {'not ' if neg else ''}{w}", who
         if re.search(r"\bselected\b|\bchosen\b|\bshows?\b", text, re.I):
             sels = page.locator("select")
             try:
@@ -1878,6 +2093,37 @@ class TestRunner:
                     pick = "page.locator('select')" + (f".nth({k})" if n > 1 else "")
                     lines.append(f"await expect({pick}.locator('option:checked')).toHaveText({_q(v.strip())});")
                     return now == v.strip(), f"shows {now!r}", "-"
+        return None
+
+    ORD_WORDS = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4,
+                 "5th": 4, "last": -1, "final": -1}
+
+    def _ordinal_check(self, page, query, v, lines):
+        """"the first product is X": the n-th item of the list that holds X. The element the step named had no text of its
+        own (a card, an image), so look at the page's repeated groups: the group where some item shows X, and whether its
+        n-th item is that one. (True, info) when it is; (False, info) when X is in the list at another place; None when the step names no position or no group shows X."""
+        m = re.search(r"\b(first|second|third|fourth|fifth|last|final|1st|2nd|3rd|4th|5th)\b(?!\s+(?:page|tab|step|window|time|attempt|try|level|line|paragraph|column|section|chapter)\b)", query, re.I)
+        if not m or not v.strip() or len(v) > 80:
+            return None
+        k = self.ORD_WORDS[m[1].lower()]
+        for g in self._groups(page):
+            loc = page.locator(g["css"]).filter(visible=True)
+            try:
+                n = loc.count()
+                if n < 2:
+                    continue
+                texts = [loc.nth(i).inner_text() for i in range(min(n, 60))]
+            except Exception:  # noqa: S112 - the group changed while reading
+                continue
+            if not any(v.lower() in t.lower() for t in texts):
+                continue
+            idx = k if k >= 0 else n - 1
+            if idx < len(texts) and v.lower() in texts[idx].lower():
+                nth = f".nth({idx})" if k >= 0 else ".last()"
+                lines.append(f"await expect(page.locator({_q(g['css'])}).filter({{ visible: true }}){nth}).toContainText({_q(v)});")
+                return True, f"{v!r} is the {m[1].lower()} item of its list"
+            at = next(i + 1 for i, t in enumerate(texts) if v.lower() in t.lower())
+            return False, f"{v!r} is item {at} of its list, not the {m[1].lower()}: that one shows {texts[idx][:60]!r}"
         return None
 
     def _verify_value(self, page, s, v, lines):
@@ -1894,6 +2140,9 @@ class TestRunner:
             js, lv = self.code_loc(page, hit, s["step"])
             is_input = lv.evaluate("e => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName)")
             got = lv.input_value() if is_input else lv.inner_text()
+            by_position = None if is_input else self._ordinal_check(page, s.get("query") or s["step"], v, lines)
+            if by_position:      # "the first product is X": its place in the list decides, not that X exists somewhere
+                return by_position[0], by_position[1], who
             ok = got.strip() == v.strip() if (is_input or not v.strip()) else v.lower() in got.lower()
             label_only = not re.search(r"\d", got) and re.search(r"\d", v)
             if not ok and not is_input and label_only:     # a label ("Total") whose value sits next to it

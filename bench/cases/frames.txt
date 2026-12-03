@@ -1,0 +1,7 @@
+Title: Tester checks frames, alerts and windows
+1. Open the practice site
+2. Go to the nested frames example and check the middle frame says MIDDLE
+3. Go back to the home page, open the iFrame editor example, replace the editor text with Hello from the test and check the editor shows it
+4. Go back to the home page, open JavaScript alerts, click the button for a JS confirm, accept it and check the result says You clicked: Ok
+5. Go back to the home page, open multiple windows, click the link that opens a new window and check the new window says New Window
+6. Return to the first window and check its heading says Opening a new window
