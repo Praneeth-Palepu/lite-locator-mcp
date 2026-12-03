@@ -1,0 +1,7 @@
+Title: PEMCO sign in form
+1. Open the PEMCO home page
+2. Click Sign In
+3. Make sure a field for the user name or email is shown
+4. Make sure a field for the password is shown
+5. Click the sign in button without entering anything
+6. Make sure an error message is shown

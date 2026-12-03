@@ -14,5 +14,12 @@
  "selenium_form_submit": "https://www.selenium.dev/selenium/web/web-form.html",
  "unseen_ptau_login": "https://practicetestautomation.com/practice-test-login/",
  "unseen_expand_login": "https://practice.expandtesting.com/login",
- "unseen_orangehrm": "https://opensource-demo.orangehrmlive.com/web/index.php/auth/login"
+ "unseen_orangehrm": "https://opensource-demo.orangehrmlive.com/web/index.php/auth/login",
+ "new_uitap_login": "http://uitestingplayground.com/sampleapp",
+ "new_httpbin_form": "https://httpbin.org/forms/post",
+ "new_quotes_login": "https://quotes.toscrape.com/login",
+ "new_autoex_login": "https://www.automationexercise.com/login",
+ "new_pemco_nav": "https://www.pemco.com/",
+ "new_pemco_search": "https://www.pemco.com/",
+ "new_pemco_signin": "https://www.pemco.com/"
 }

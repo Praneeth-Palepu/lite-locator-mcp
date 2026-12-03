@@ -1,0 +1,8 @@
+Title: Automation Exercise login errors
+1. Open the login page
+2. Type the email nobody@example.com and the password wrongpass in the login form
+3. Click the Login button
+4. Make sure the error Your email or password is incorrect! is shown
+5. Make sure the page is still the login page
+6. Type the name Tester and the email address tester_not_real@example.com in the signup form
+7. Make sure the Signup button is shown

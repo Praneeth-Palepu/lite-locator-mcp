@@ -1,0 +1,10 @@
+Title: Sample app login
+1. Open the Sample App page
+2. Make sure the page says User logged out.
+3. Click Log In without entering anything
+4. Make sure the page says Invalid username/password
+5. Type the user name Narma and the password pwd
+6. Click Log In
+7. Make sure the page says Welcome, Narma!
+8. Click Log Out
+9. Make sure the page says User logged out.

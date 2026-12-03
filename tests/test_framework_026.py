@@ -296,3 +296,32 @@ def test_a_value_check_can_be_retargeted_to_the_input_next_to_its_label(page, si
         page, "Make sure the Employee Name search field is empty")
     assert res.passed, (res.log, res.events)
     assert any(e.startswith("diagnosis:") for e in res.events), res.events      # it needed the repair, not luck
+
+
+def test_a_repair_can_say_the_page_already_shows_the_result_and_skip_the_action(page, site):
+    res, llm = run(page, site, "noop.html", [
+        {"step": "Click Show text", "op": "click", "target": "Show text"},
+        {"step": "Verify idle", "op": "verify_text", "value": "idle"}],
+        [{"diagnosis": "the page is already in the state the click leads to", "decision": "skip"}],
+        case="Click Show text\nVerify idle")
+    assert res.passed, res.log
+    assert any(e.startswith("skipped 'Click Show text'") for e in res.events)
+
+
+def test_a_check_cannot_be_skipped(page, site):
+    res, llm = run(page, site, "noop.html", [
+        {"step": "Verify Revealed text", "op": "verify_text", "value": "Revealed text"}],
+        [{"diagnosis": "fine already", "decision": "skip"}], case="Verify Revealed text")
+    assert not res.passed
+
+
+def test_a_check_that_a_field_is_shown_can_be_retargeted_to_the_numbered_element(page, site):
+    def pick_reveal(prompt):
+        lines = re.findall(r"^(\d+)\. (.*)$", prompt, re.M)
+        n = next(int(i) for i, doc in lines if "Reveal" in doc and "[button]" in doc)
+        return {"diagnosis": "the Reveal button is what the check means", "decision": "retarget", "candidate": n}
+    res, llm = run(page, site, "noop.html", [
+        {"step": "Make sure a reveal control is shown", "op": "verify_count", "target": "reveal control text", "value": "at least 1"}],
+        [pick_reveal], case="Make sure a reveal control is shown")
+    assert res.passed, res.log
+    assert "toBeVisible" in "\n".join(res.lines)

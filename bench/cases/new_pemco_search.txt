@@ -1,0 +1,6 @@
+Title: PEMCO site search
+1. Open the PEMCO home page
+2. Type claims in the search box
+3. Click GO
+4. Make sure the page mentions claims
+5. Make sure the search box still shows claims

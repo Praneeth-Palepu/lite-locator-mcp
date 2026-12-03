@@ -1,0 +1,12 @@
+Title: Pizza order form
+1. Open the order form
+2. Type the customer name Asha Rao, the telephone 5551234 and the e-mail address asha@example.com
+3. Choose the Large size
+4. Tick the Bacon and Onion toppings
+5. Make sure the Large size is selected
+6. Make sure 2 toppings are ticked
+7. Type 19:30 as the preferred delivery time
+8. Type the delivery instructions Ring the bell twice
+9. Click Submit order
+10. Make sure the page shows Asha Rao
+11. Make sure the page shows Ring the bell twice

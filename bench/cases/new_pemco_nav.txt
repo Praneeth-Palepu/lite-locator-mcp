@@ -1,0 +1,11 @@
+Title: PEMCO insurance navigation
+1. Open the PEMCO home page
+2. Make sure the Auto Insurance link is shown
+3. Make sure the Get a quote button is shown
+4. Click Auto Insurance
+5. Make sure the page mentions auto insurance
+6. Go back to the home page
+7. Click Home Insurance
+8. Make sure the page mentions home insurance
+9. Click Contact Us
+10. Make sure the page mentions contact

@@ -1,0 +1,11 @@
+Title: Quotes login and browsing
+1. Open the login page
+2. Make sure the Username and Password fields are empty
+3. Type the username admin and the password secret123
+4. Click Login
+5. Make sure the page has a Logout link
+6. Make sure 10 quotes are listed
+7. Click the Next page button
+8. Make sure the page shows quotes again
+9. Click Logout
+10. Make sure the page has a Login link

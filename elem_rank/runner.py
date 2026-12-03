@@ -107,9 +107,11 @@ This failure looks like: @CLASS@. Recipe for it: @RECIPE@
 First work out WHY it failed: an earlier step took the wrong element or did not do what it should, a step the case leaves
 out is missing (open a menu or dialog, close a banner, scroll, wait for a list), the plan holds a wrong value, or the page
 really does not behave the way the case says. Then decide. Reply with JSON only:
-{"diagnosis": "one sentence", "decision": "retarget" or "steps" or "fail", "candidate": number, "steps": [ ... ]}
+{"diagnosis": "one sentence", "decision": "retarget" or "steps" or "skip" or "fail", "candidate": number, "steps": [ ... ]}
 - "retarget": use this whenever the right element is in the numbered list. The failed step was right but the runner took the wrong element (or none): give the number of the listed
   element it should act on ("steps" can then be left out; the step is run again on that element).
+- "skip": only for an action (never a check) whose result the page already shows, such as a click on a filter that is
+  already selected: the step is treated as done and the run goes on.
 - "steps": the failed step needs rewriting, or steps the case leaves out must come first.
 - "fail": the page really does not do what the case says.
 For "steps": the steps still to run, starting with a repaired version of the failed step; the browser is already on the
@@ -671,15 +673,18 @@ class TestRunner:
                 r"subscribe|newsletter|opt\b|policy|notify|keep me|^.{0,3}$", (s.get("query") or s["step"]), re.I):
             keep = [h for h in hits if h["role"] not in ("checkbox", "radio", "switch")]
             hits = keep or hits        # "click the All filter" is not the toggle-all checkbox
+        form_btn = False
         if op == "click" and self._form_on and not note and hits and re.search(
                 r"submit|sign|log ?in|send|continue|next|save|add|register|create|confirm|order|place|pay|search|go\b|"
                 r"apply|update|proceed|checkout|book|finish|done|ok\b", (s.get("query") or s["step"]), re.I):
             # fields were just filled in a form: "Sign in" / "Submit" then means that form's button, not a link elsewhere
             inside = [h for h in hits if self._in_form(page, h)]
+            form_btn = any(h["role"] == "button" for h in inside)
             if not self._in_form(page, hits[0]):    # the shortlist may not hold the form's own button: look for it
                 seen = {h["locator"] for h in hits}
                 inside += [h for h in self.loc.find(page, "submit button login sign in continue next", max=10)
                            if h["locator"] not in seen and h["role"] == "button" and self._in_form(page, h)]
+            form_btn = form_btn or any(h["role"] == "button" for h in inside)
             if inside and not self._in_form(page, hits[0]) and any(h["role"] == "button" for h in inside):
                 hits = inside + [h for h in hits if h not in inside]
                 note = "The fields just filled are in a form; a step like this usually submits that form.\n"
@@ -715,6 +720,11 @@ class TestRunner:
             return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
         if not self.strict and not note:
             exact = self.exact_title(page, s.get("query") or s["step"], hits[:5], s.get("target"))
+            if exact is not None and form_btn and not self._in_form(page, exact):
+                exact = None        # a link that shares the button's name ("Login" in the menu) is not the form's submit
+            if exact is None and form_btn and hits[0]["role"] == "button" and self._in_form(page, hits[0]) \
+                    and (not names or all(has(hits[0]["doc"], n) for n in names)):
+                return hits[0], "library"      # fields were just filled: the submit of that form, whatever shares its name
             if exact is not None:
                 return exact, "library"
             sc = [h["score"] for h in hits]
@@ -1502,6 +1512,13 @@ class TestRunner:
         if not m:
             return False, "the plan has no number for this count", "-"
         rel, n = (m[1] or "=").lower(), int(m[2])
+        if s.get("_pin") and n <= 1 and rel in ("=", "at least", ">=", ">"):
+            for h in self.loc.find(page, s.get("query") or s["step"], max=40):      # the repair named the element to look for
+                if h["locator"] == s["_pin"]:
+                    js, lv = self.code_loc(page, h, s["step"])
+                    ok = self._until(lambda: lv.is_visible())
+                    lines.append(f"await expect({js}).toBeVisible();")
+                    return ok, "the element is shown" if ok else "the element is not shown", "recovery"
         t = (s.get("target") or "").strip()
         key = re.sub(r"\b(the|all|visible|shown|listed|of|number)\b", " ", t, flags=re.I).strip().lower()
         key = re.sub(r"(?<=\w)(es|s)$", "", key) if key not in COUNT_ROLES else key
@@ -1511,9 +1528,10 @@ class TestRunner:
         if t.lower().startswith("css:"):       # a group the page showed in an earlier answer: count exactly that
             css = t[4:].strip()
             sel, code, words, by_state = page.locator(css), f"page.locator({_q(css)})", [], True
-        elif len(words) > 1 and words[-1] in COUNT_ROLES and words[-1] != "link" and all(w in state for w in words[:-1]) \
-                and len({state[w] for w in words[:-1]}) == 1:
-            on = state[words[0]]        # "checked checkboxes": a state of the element, not a name it has
+        elif len(words) > 1 and words[-1] in COUNT_ROLES and words[-1] != "link" \
+                and len({state[w] for w in words[:-1] if w in state}) == 1 \
+                and all(w in state or w in COUNT_ROLES or len(w) > 2 for w in words[:-1]):
+            on = next(state[w] for w in words if w in state)   # "ticked topping checkboxes": the state counts, the noun between only says what kind
             rl = COUNT_ROLES[words[-1]]
             sel = page.get_by_role(rl, checked=on)
             code = f"page.getByRole({_q(rl)}, {{ checked: {'true' if on else 'false'} }})"
@@ -1925,12 +1943,18 @@ class TestRunner:
             self._attempts[-1] += f"; concluded: {str(got['diagnosis'])[:160]}"
         if isinstance(got, dict) and str(got.get("decision", "")).lower() == "fail":
             return []
+        if isinstance(got, dict) and str(got.get("decision", "")).lower() == "skip" and not check \
+                and s.get("op") in ACTION:
+            self._attempts[-1] += "; wrote: skip, the page already shows the result"
+            self.events.append(f"skipped {s.get('step')!r}: the page already shows its result")
+            self.assumed.append(s.get("step"))
+            return [dict(x) for x in steps[k + 1:]] or [dict(op="wait", value="1", step="Pause (nothing left to do)")]
         if isinstance(got, dict) and str(got.get("decision", "")).lower() == "retarget":
             try:
                 c = int(got.get("candidate"))
             except (TypeError, ValueError):
                 c = 0
-            if 0 < c <= len(found) and (s.get("op") in ACTION or s.get("op") == "verify_value"):
+            if 0 < c <= len(found) and (s.get("op") in ACTION or s.get("op") in ("verify_value", "verify_count")):
                 self._attempts[-1] += f"; wrote: the same step on element {c}"
                 again = dict(s, _pin=found[c - 1]["locator"], _repair=True)
                 again.pop("_healed", None)
@@ -2214,6 +2238,20 @@ class TestRunner:
             return False, f"{v!r} is item {at} of its list, not the {m[1].lower()}: that one shows {texts[idx][:60]!r}"
         return None
 
+    def _choice_check(self, page, v, lines):
+        """The value of a choice (a radio button, a checkbox) is its label ("the Large size"), not the attribute behind
+        it: when exactly one such control is named so, it must be the chosen one. None when no control is named so."""
+        name = (v or "").strip()
+        if not name:
+            return None
+        for kind in ("radio", "checkbox"):
+            one = page.get_by_role(kind, name=name)
+            if one.count() == 1:
+                got = self._until(lambda: one.is_checked())
+                lines.append(f"await expect(page.getByRole({_q(kind)}, {{ name: {_q(name)} }})).toBeChecked();")
+                return got, f"{name!r} is chosen" if got else f"{name!r} is not chosen"
+        return None
+
     def _verify_value(self, page, s, v, lines):
         r = self._verify_state(page, s, v, lines)
         if r is not None:
@@ -2224,9 +2262,15 @@ class TestRunner:
             hit, who = self.pick(page, s, "verify")
         for attempt in range(2):
             if not hit:
-                return False, "element not found", who
+                r = self._choice_check(page, v, lines)       # "the Large size is chosen": no element of its own to point at
+                return (r[0], r[1], who) if r else (False, "element not found", who)
             js, lv = self.code_loc(page, hit, s["step"])
             is_input = lv.evaluate("e => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName)")
+            kind = lv.evaluate("e => e.type") if is_input else ""
+            if kind in ("radio", "checkbox"):
+                r = self._choice_check(page, v, lines)
+                if r:
+                    return r[0], r[1], who
             got = lv.input_value() if is_input else lv.inner_text()
             by_position = None if is_input else self._ordinal_check(page, s.get("query") or s["step"], v, lines)
             if by_position:      # "the first product is X": its place in the list decides, not that X exists somewhere
