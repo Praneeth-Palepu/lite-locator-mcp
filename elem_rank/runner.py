@@ -107,13 +107,17 @@ This failure looks like: @CLASS@. Recipe for it: @RECIPE@
 First work out WHY it failed: an earlier step took the wrong element or did not do what it should, a step the case leaves
 out is missing (open a menu or dialog, close a banner, scroll, wait for a list), the plan holds a wrong value, or the page
 really does not behave the way the case says. Then decide. Reply with JSON only:
-{"diagnosis": "one sentence", "decision": "retarget" or "steps" or "skip" or "fail", "candidate": number, "steps": [ ... ]}
+{"diagnosis": "one sentence", "decision": "retarget" or "steps" or "skip" or "fail", "candidate": number, "wrong_step": number, "steps": [ ... ]}
 - "retarget": use this whenever the right element is in the numbered list. The failed step was right but the runner took the wrong element (or none): give the number of the listed
   element it should act on ("steps" can then be left out; the step is run again on that element).
 - "skip": only for an action (never a check) whose result the page already shows, such as a click on a filter that is
   already selected: the step is treated as done and the run goes on.
 - "steps": the failed step needs rewriting, or steps the case leaves out must come first.
 - "fail": the page really does not do what the case says.
+"wrong_step" (optional, with "steps"): when an earlier step of the numbered list above is marked OK but the code it
+recorded acted on an element that is not what that step names (a footer button for "Add to cart", a link for "Go to the
+cart"), give its number: the runner will not choose that element again for that kind of step. Then write that step
+again in "steps", with the page's own words for the element.
 For "steps": the steps still to run, starting with a repaired version of the failed step; the browser is already on the
 page shown above with the earlier steps done: do not open the site again and do not repeat steps already done.
 Never change a value the test case states and never drop or weaken a check to make the run pass: when the page really does
@@ -383,7 +387,7 @@ def _tpl(raw, names):
 
 class TestRunner:
     __test__ = False    # not a pytest test class
-    wait_text = 15.0    # seconds a wait(text) step waits for the text
+    wait_text = 30.0    # seconds a wait(text) step waits for the text (the script allows twice as long: a slow day is not a failure)
 
     def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None, replan=4, settle=3.0,
                  backtrack=1, base_url=None, action_timeout=10.0, validate=True, budget=None, progress=None):
@@ -413,6 +417,7 @@ class TestRunner:
         self.action_timeout, self.validate, self._validating = action_timeout, validate, False
         self.budget, self.progress, self._t0, self.plan_issues = budget, progress, None, []
         self._tried, self._attempts = [], []
+        self._banned, self._last_hit = [], None
         self._last_nav, self._avoid_for, self._avoid, self.unverified = None, {}, [], []
         self.case_text = ""
         self._case, self.events, self.assumed, self._form_on = "", [], [], False
@@ -645,7 +650,37 @@ class TestRunner:
                 return None
         return best[2]
 
+    @staticmethod
+    def _key(s):
+        """What a step acts on, for remembering a wrongly chosen element: the action plus its target (or its sentence)."""
+        return f"{s.get('op')}|{str(s.get('target') or s.get('step') or '').lower().strip()}"
+
     def pick(self, page, s, op, exclude=(), note="", wide=False):
+        """_pick, minus the elements a repair has blamed for this kind of step, remembering what was chosen."""
+        mine = {w.rstrip("s") for w in _words(s.get("target") or s.get("query") or s["step"]).split()
+                if w not in self._SKIP_WORDS and len(w) > 1}
+        banned = [loc for op_, words, loc in self._banned if op_ == s.get("op") and words & mine]
+        hit, who = self._pick(page, s, op, list(exclude) + banned, note, wide)
+        if hit:
+            self._last_hit = hit["locator"]
+        return hit, who
+
+    _SKIP_WORDS = set("the a an of to on in for first second third fourth fifth last next previous any button link icon "
+                      "element click press tap hover over and or with from at this that it its".split())
+
+    @classmethod
+    def _names_it(cls, s, hit):
+        """Does the element's own text (name, id, label, card heading) share a word with what the step acts on? A lone
+        [button] answers to "Add to cart button" by its role word alone; its name has nothing to do with the step."""
+        said = _words(s.get("target") or s.get("query") or s["step"]).split()
+        said = {w.rstrip("s") for w in said if w not in cls._SKIP_WORDS and len(w) > 1}
+        if not said:
+            return True
+        head = re.split(r" \| (?:near|section|row|in):", hit["doc"])[0]
+        have = {w.rstrip("s") for w in _words(head).split()}
+        return any(w == h or (len(w) > 3 and (w in h or h in w) and len(h) > 3) for w in said for h in have)
+
+    def _pick(self, page, s, op, exclude=(), note="", wide=False):
         """The element for a step: the library's top match when confident, else the LLM's choice from the shortlist.
         When nothing fits (or the LLM says none of them), it looks once more over a wider shortlist: the right
         element is sometimes just outside the first few."""
@@ -741,6 +776,8 @@ class TestRunner:
             fits = op not in FIT or hits[0]["role"] in FIT[op]
             if names and not all(has(hits[0]["doc"], n) for n in names):
                 fits = False    # the top match is not the thing the step names ("Hammer" filter for "Claw Hammer")
+            if fits and op in ("click", "hover", "dblclick") and not self._names_it(s, hits[0]):
+                fits = False    # nothing in its own text says it is what the step names: the LLM chooses
             if fits and hits[0]["matches"] == 1 and (len(sc) == 1 or sc[0] - sc[1] >= self.margin):
                 return hits[0], "library"
         cands = "\n".join(f"{i}. {h['doc']}" for i, h in enumerate(hits, 1))
@@ -1388,7 +1425,7 @@ class TestRunner:
             return False, "the plan has no time or text to wait for", "-"
         ok = self._until(lambda: self._where(page, v) is not None, limit=self.wait_text)
         lines.append(f"await expect({self._where(page, v) or 'page'}.getByText({_q(v)}).filter({{ visible: true }}).first())"
-                     ".toBeVisible({ timeout: " + str(int(self.wait_text * 1000)) + " });")
+                     ".toBeVisible({ timeout: " + str(int(self.wait_text * 2000)) + " });")
         return ok, "appeared" if ok else f"text did not appear within {self.wait_text:g} s: {v}", "-"
 
     def _judge(self, page, expectation):
@@ -1970,12 +2007,27 @@ class TestRunner:
                 again.pop("_healed", None)
                 return [again] + [dict(x) for x in steps[k + 1:]]
             return []
+        culprit = None
+        try:
+            w = int(got.get("wrong_step")) if isinstance(got, dict) else 0
+            if 0 < w <= len(log) and log[w - 1].get("locator") and log[w - 1].get("ok"):
+                culprit = log[w - 1]
+                cs = next((x for x in steps if x.get("step") == culprit.get("step")), {})
+                words = {x.rstrip("s") for x in _words(cs.get("target") or cs.get("query") or culprit.get("step") or "").split()
+                         if x not in self._SKIP_WORDS and len(x) > 1}
+                self._banned.append((culprit.get("op"), words, culprit["locator"]))
+                self.events.append(f"wrong element: step {culprit.get('step')!r} acted on {culprit['locator']!r}; "
+                                   "it will not be chosen again for that step")
+        except (TypeError, ValueError):
+            pass
         new = self._steps_from(text, case, numbered=False)[: max(1, len(steps) - k) + 3]
         self._attempts[-1] += "; wrote: " + (" | ".join(str(x.get("step") or x.get("op"))[:50] for x in new[:3]) or "nothing")
         for x in new:       # steps the case's numbering can not map: keep their own wording
             x.setdefault("step", " ".join(str(y) for y in (x.get("op"), x.get("target"), x.get("value")) if y))
         key = lambda x: (x.get("op"), str(x.get("target")).lower(), str(x.get("value")).lower())     # noqa: E731
         done_keys = {key(x) for x in steps[:k]} - {key(steps[k])}
+        if culprit:     # the step is written again on purpose: it is not a repeat of a step that is done
+            done_keys = {d for d in done_keys if f"{d[0]}|{d[1]}" != culprit["key"]}
         # a rewrite that starts again from the top (open the site, add the hammer again) would repeat what is done
         # typing the same value again is harmless (a page may have cleared the field) and is kept; a repeated click or open is not
         while new and (new[0].get("op") == "open" or (key(new[0]) in done_keys and new[0].get("op") not in ("type", "fill"))):
@@ -2352,7 +2404,7 @@ class TestRunner:
     def _run_once(self, page, case, steps=None):
         self.usage, self.last_change, self.dialogs = {}, "", []
         self.vars, self._declared, self._case = {}, set(), case
-        self._tried, self._attempts = [], []
+        self._tried, self._attempts, self._banned = [], [], []
         self.events, self.assumed, self.case_text = [], [], case
         steps = list(steps or self.plan(case))
         try:
@@ -2374,7 +2426,7 @@ class TestRunner:
                 i += 1
                 break
             self._avoid = self._avoid_for.get(i, [])
-            self._last_nav, log0 = None, len(log)
+            self._last_nav, log0, self._last_hit = None, len(log), None
             i += 1
             self._emit("start", i=i, op=s.get("op"), step=(s.get("step") or "")[:120],
                        llm_calls=sum(u["calls"] for u in self.usage.values()))
@@ -2394,7 +2446,8 @@ class TestRunner:
                         and replans > 0:
                     # a repair that does nothing visible is not a repair: the model is asked again, with that result
                     ok, info = False, f"the repaired click ran but changed nothing on the page ({info[:160]})"
-                log.append(dict(step=s.get("step"), op=s.get("op"), ok=ok, info=info, chosen_by=who, code=lines[n0:]))
+                log.append(dict(step=s.get("step"), op=s.get("op"), ok=ok, info=info, chosen_by=who, code=lines[n0:],
+                                locator=self._last_hit, key=self._key(s)))
                 self._emit("end", i=i, ok=ok, info=(info or "")[:160], by=who)
                 if not ok:
                     break
