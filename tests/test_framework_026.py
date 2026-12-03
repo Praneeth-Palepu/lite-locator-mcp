@@ -89,7 +89,9 @@ def test_an_action_blocked_by_an_overlay_presses_escape_and_the_script_says_so(p
 def test_an_overlay_that_never_closes_is_clicked_through_and_reported(page, site):
     res, _ = _click_sort(page, site, "coveredstuck.html")
     assert res.passed, res.log
-    assert "dispatchEvent('click')" in "\n".join(res.lines)
+    code = "\n".join(res.lines)
+    assert "dispatchEvent('click')" in code
+    assert code.count("Sort rows") == 1, code        # the forced click only: a normal click after it would wait for ever
     assert any("clicked the element directly" in e for e in res.events)
 
 

@@ -83,9 +83,15 @@ def main():
     for n in names:
         t0, calls = time.time(), {}
 
+        log = []
+
         def counted(p):
             calls["n"] = calls.get("n", 0) + 1
-            return llm(p)
+            kind = "plan" if p.startswith("Convert") else "repair" if p.startswith("A test runner is running") else "other"
+            calls[kind] = calls.get(kind, 0) + 1
+            r = llm(p)
+            log.append(dict(kind=kind, prompt=p, answer=r))
+            return r
         with sync_playwright() as p:
             b = p.chromium.launch(headless=True)
             res = TestRunner(counted, base_url=urls[n]).run(b.new_page(), (HERE / "cases" / f"{n}.txt").read_text())
@@ -97,8 +103,10 @@ def main():
         row = dict(case=n, runner_pass=ok, replay=rep, **{"pass": ok and rep is not False}, seconds=round(time.time() - t0),
                    llm_calls=calls.get("n", 0), events=res.events[:12],
                    failed=[(x["step"], x["info"][:160]) for x in res.log if not x["ok"]])
+        row["llm_by_kind"] = {k: v for k, v in calls.items() if k != "n"}
         (out / f"{n}.json").write_text(json.dumps(row, indent=1))
-        print(f"{n:12} pass={row['pass']} runner={ok} replay={rep} {row['seconds']}s llm={row['llm_calls']}", flush=True)
+        (out / f"{n}.calls.json").write_text(json.dumps(log, indent=1))
+        print(f"{n:12} pass={row['pass']} runner={ok} replay={rep} {row['seconds']}s llm={row['llm_calls']} {row['llm_by_kind']}", flush=True)
         time.sleep(a.gap)
 
 

@@ -102,6 +102,8 @@ Elements on the page that match the failed step's words (numbered):
 @EXTRA@The page now:
 @PAGE@
 
+This failure looks like: @CLASS@. Recipe for it: @RECIPE@
+
 First work out WHY it failed: an earlier step took the wrong element or did not do what it should, a step the case leaves
 out is missing (open a menu or dialog, close a banner, scroll, wait for a list), the plan holds a wrong value, or the page
 really does not behave the way the case says. Then decide. Reply with JSON only:
@@ -116,6 +118,53 @@ Never change a value the test case states and never drop or weaken a check to ma
 not do what the case says, the decision is "fail" and "steps" is [].
 Write at most @MAX@ steps: only what is needed to finish the case. Do not explore.
 """
+# Replanner playbook: the failure is classified from the evidence (no LLM), and only the recipe for its class goes into the
+# prompt. Each recipe names what to look at and the fixes to try, in order, for that kind of failure.
+PLAYBOOK = {
+    "missing": ("the element was not found",
+                "1. Look at the numbered list: if the right element is there, decision retarget. 2. Else it may be hidden: a "
+                "menu, dialog, tab, accordion or dropdown has to be opened first (the page text shows the opener), or it is "
+                "below the fold or in another frame. 3. Else the page uses other words for it: use the words the page shows. "
+                "Do not repeat the same words."),
+    "blocked": ("the element exists but the click did nothing or was blocked",
+                "1. A banner, popup, cookie notice or overlay covers it: close it first. 2. The click went to a wrapper or a "
+                "look-alike: retarget to the numbered element that is the real control. 3. The action needs the page to "
+                "finish loading or the field to be filled first."),
+    "count": ("a count did not match",
+              "1. The words named the wrong or no group: pick the repeated group (css:) or the role whose items the case "
+              "means. 2. The number is the case's claim: never change it. 3. The list may load later or be paged: wait or "
+              "scroll before counting. If the right group shows another number, the page is wrong: decision fail."),
+    "text": ("the page shows other text than the check expects",
+             "1. Compare the expected text with the page text: is it there with other punctuation, case or spacing, in "
+             "another frame, or only after an action the case leaves out (submit, wait, open a tab)? Add that step. "
+             "2. An earlier step may have done the wrong thing (a field cleared by the page, a wrong item taken): repeat "
+             "that step. 3. Never change the expected text. If the page really shows something else: decision fail."),
+    "missing_value": ("the plan lacks a value",
+                      "Take the value from the test case wording. If the case does not give it, decision fail."),
+    "loading": ("the page was not ready",
+                "Add a wait for what should appear (text or element), then the failed step again. Do not open the page again."),
+    "other": ("the step failed", "Work out from the error and the page which of the usual causes it is."),
+}
+
+
+def failure_class(why):
+    """The kind of failure, from its error text."""
+    w = (why or "").lower()
+    if re.search(r"plan has no|not saved by an earlier|not a usable variable|no address to open|no url", w):
+        return "missing_value"
+    if re.search(r"still loading|page is blank|timeout|timed out|net::", w):
+        return "loading"
+    if re.search(r"cannot count|found \d+, expected|^found 0|expected none|item \d+ of its list", w):
+        return "count"
+    if re.search(r"is shown, not|text still shown|does not show|mismatch|not shown|expected .* but", w):
+        return "text"
+    if re.search(r"no effect|intercept|covered|not visible|changed nothing|not enabled|disabled|blocked", w):
+        return "blocked"
+    if re.search(r"no matching|not found|no option|no checkbox|no open tab|has no option", w):
+        return "missing"
+    return "other"
+
+
 CHOOSE = """Test step: {step}
 Candidate elements on the page:
 {cands}
@@ -1015,13 +1064,18 @@ class TestRunner:
                     code = f"await {js}.selectOption({{ {k}: {val if k == 'index' else _q(val)} }});"
                 elif action == "keys":      # clear the field, then press the keys
                     code = f"await {js}.fill(''); " + code
-                if not self._record_with_tab(page, tabs, code, lines):
+                if self._direct:        # the script already holds the forced click: a normal one would wait for ever
+                    self._direct = False
+                    self._sync(page, res, m0, lines, typing=False)
+                elif not self._record_with_tab(page, tabs, code, lines):
                     self._sync(page, res, m0, lines, typing=action in ("fill", "keys"))
                 return True, res[:300], who
             tried.append(hit["locator"])     # clicked, nothing changed: let the LLM look at the shortlist again
             hit, who = self.pick(page, s, op, exclude=tried,
                                  note=f"Clicking {hit['doc']} changed nothing on the page.\n")
         return False, "no matching element", who
+
+    _direct = False
 
     def _unblock(self, page, lv, js, s, action, v, lines, err):
         """The element is there but the action timed out: something sits on top of it (a dropdown, a banner, a dialog), or
@@ -1057,6 +1111,7 @@ class TestRunner:
                     lines.append(f"await {js}.dispatchEvent('click');")
                     self.events.append(f"unblocked {s.get('step')!r}: clicked the element directly (something covered it)")
                     self.assumed.append(s.get('step'))
+                    self._direct = True
                     return "Same page. Clicked the element directly; something covered it."
                 except Exception:  # noqa: S110 - give up with the original error
                     pass
@@ -1778,12 +1833,42 @@ class TestRunner:
     def _trace(steps, log):
         """The steps performed so far, one line each: outcome, sentence, recorded code, who chose, what the page did."""
         out = []
+        old = log[:-4]
+        if old:       # only the failure's neighbourhood is shown in full; the earlier steps are one short line
+            out.append(f"1-{len(old)}. earlier steps, all done: " + "; ".join(str(x.get("step"))[:50] for x in old)[:500])
         for n, x in enumerate(log, 1):
+            if n <= len(old):
+                continue
             code = " ".join(x.get("code") or [])[:160]
             out.append(f"{n}. {'OK' if x['ok'] else 'FAILED'} {x.get('step')!r} [{x.get('op')}]"
                        + (f" -> {code}" if code else "")
                        + f" (chosen by {x.get('chosen_by')}) {str(x.get('info'))[:140]!r}")
         return "\n".join(out)[-3000:] or "nothing yet"
+
+    FORM_NOW_JS = """() => [...document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]),textarea')]
+      .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).slice(0, 8)
+      .map(e => { const l = (e.labels && e.labels[0] && e.labels[0].textContent) || e.getAttribute('aria-label')
+          || e.placeholder || e.name || e.id || e.type;
+        const t = e.type;
+        return [String(l).replace(/\\s+/g, ' ').trim().slice(0, 30), t === 'password' ? (e.value ? '(filled)' : '') :
+          t === 'checkbox' || t === 'radio' ? (e.checked ? 'checked' : 'unchecked') : String(e.value).slice(0, 30)]; })"""
+
+    def _fields_now(self, page):
+        """What the form fields hold right now: a page that clears its fields after a failed submit leaves the repair
+        needing to type them all again, and it can only know that from here."""
+        try:
+            f = page.evaluate(self.FORM_NOW_JS)
+        except Exception:
+            return ""
+        if not f:
+            return ""
+        return ("Form fields now (a page may have cleared them after an earlier step; type again what the next step needs): "
+                + "; ".join(f"{a} = {b!r}" for a, b in f) + "\n")
+
+    @staticmethod
+    def _remaining(steps, k):
+        """Only the failed step and the ones after it go to the planner, not the whole case."""
+        return "\n".join(f"- {x.get('step')}" for x in steps[k:] if x.get("step"))[:1500]
 
     def _replan(self, page, case, steps, k, log, why, check=False):
         """Backup when a step fails: the planner is shown everything the runner knows (the steps performed with their
@@ -1812,6 +1897,7 @@ class TestRunner:
                     "; ".join(" > ".join(c) for c in fr[:5]) + "\n"
         except Exception:  # noqa: S110 - no frame information: the rest still helps
             pass
+        extra += self._fields_now(page)
         if self.last_change:
             extra += "What the last action changed on the page:\n" + self.last_change[:600] + "\n"
         if self.dialogs:
@@ -1820,9 +1906,10 @@ class TestRunner:
         kind = ("This was a CHECK. The application may really be wrong, so repair it only if the runner clearly looked at "
                 "the wrong element or too early, and keep the expected value the case states (a value the case does not "
                 "state, copied wrongly into the plan, may be corrected from the case).\n" if check else "")
-        prompt = (REPLAN.replace("@CASE@", case).replace("@TRACE@", self._trace(steps, log))
+        prompt = (REPLAN.replace("@CASE@", self._remaining(steps, k)).replace("@TRACE@", self._trace(steps, log))
                   .replace("@STEP@", str(s.get("step"))).replace("@WHY@", why[:600])
-                  .replace("@KIND@", kind).replace("@TRIED@", tried)
+                  .replace("@KIND@", kind).replace("@CLASS@", PLAYBOOK[failure_class(why)][0])
+                  .replace("@RECIPE@", PLAYBOOK[failure_class(why)][1]).replace("@TRIED@", tried)
                   .replace("@CANDS@", cands or "none").replace("@EXTRA@", extra).replace("@PAGE@", page_text)
                   .replace("@MAX@", str(max(1, len(steps) - k) + 3)))
         self._tried.append(f"{s.get('step')!r} failed with {why[:70]!r}")
@@ -1856,7 +1943,8 @@ class TestRunner:
         key = lambda x: (x.get("op"), str(x.get("target")).lower(), str(x.get("value")).lower())     # noqa: E731
         done_keys = {key(x) for x in steps[:k]} - {key(steps[k])}
         # a rewrite that starts again from the top (open the site, add the hammer again) would repeat what is done
-        while new and (new[0].get("op") == "open" or key(new[0]) in done_keys):
+        # typing the same value again is harmless (a page may have cleared the field) and is kept; a repeated click or open is not
+        while new and (new[0].get("op") == "open" or (key(new[0]) in done_keys and new[0].get("op") not in ("type", "fill"))):
             new.pop(0)
         old = str(s.get("value"))
         # an expected value the case states is locked; a descriptive phrase ("a price and") is a fragment of the sentence

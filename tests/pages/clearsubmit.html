@@ -1,0 +1,12 @@
+<!doctype html><title>Login</title>
+<label>User <input id="u"></label> <label>Pass <input id="p" type="password"></label>
+<button id="go">Login</button> <p id="o">idle</p>
+<script>
+let tries = 0;
+document.getElementById('go').onclick = () => {
+  tries++;
+  const ok = tries > 1 && u.value === 'student' && p.value === 'secret';
+  o.textContent = ok ? 'Welcome student' : 'Try again';
+  u.value = ''; p.value = '';     // the page clears both fields after every submit
+};
+</script>
