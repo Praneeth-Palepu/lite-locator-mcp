@@ -41,3 +41,21 @@ def page(browser):
     p = browser.new_page(viewport={"width": 1280, "height": 900})
     yield p
     p.close()
+
+
+@pytest.fixture(autouse=True)
+def _asyncio_run_beside_sync_playwright(monkeypatch):
+    """The session browser (sync Playwright) keeps an event loop running in the main thread once any page test has
+    run; tests that call asyncio.run then run their coroutine in a fresh thread instead."""
+    import asyncio
+    import concurrent.futures
+    real = asyncio.run
+
+    def run(coro, **kw):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return real(coro, **kw)
+        with concurrent.futures.ThreadPoolExecutor(1) as ex:
+            return ex.submit(real, coro, **kw).result()
+    monkeypatch.setattr(asyncio, "run", run)

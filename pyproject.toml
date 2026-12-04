@@ -54,6 +54,9 @@ ignore = ["E731"]  # small lambdas assigned to names are used on purpose
 "training/*.py" = ["E501"]
 # test cases written as one-line numbered strings
 "tests/test_runner_wrong.py" = ["E501"]
+# long prompt text and long one-line test sources
+"elem_rank/runner.py" = ["E501"]
+"tests/*_026.py" = ["E501"]
 
 [tool.bandit]
 exclude_dirs = ["tests"]

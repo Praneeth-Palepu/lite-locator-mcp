@@ -88,8 +88,9 @@ class LiteRanker:
 
 
 class GroupMatcher:
-    """Matches a phrase ("jobs listed", "todo items in the list") to one of a page's repeated groups. A small embedding model
-    (33 MB int8) fine-tuned on Haiku-written phrasings of real pages' groups; evaluated on whole sites it never saw: 76% top-1
+    """Matches a phrase ("jobs listed", "todo items in the list") to one of a page's repeated groups. A small embedding
+    model (33 MB int8) fine-tuned on Haiku-written phrasings of real pages' groups; evaluated on whole sites it never saw:
+    76% top-1
     overall and 96% on the half of the cases where its margin over the second-best group is at least MARGIN. Below the margin
     the caller must not trust it."""
     PREFIX = "Represent this sentence for searching relevant passages: "

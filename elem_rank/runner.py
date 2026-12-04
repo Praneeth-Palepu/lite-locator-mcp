@@ -631,7 +631,7 @@ class TestRunner:
             if (s.get("op") == "verify_text" and isinstance(w, str) and not VAR.search(w) and not s.get("invented")
                     and re.sub(r"\s+", " ", w).strip().lower() not in re.sub(r"\s+", " ", case + " " + text).lower()):
                 s["invented"] = "text"      # a text the test case never mentions: the planner's guess, not an expectation
-        for s, w in zip(steps, wrote):      # what the runner changed in it: the next attempt must know, or it writes it again
+        for s, w in zip(steps, wrote, strict=False):      # what the runner changed in it: the next attempt must know, or it writes it again
             now = (s.get("op"), s.get("target"), s.get("value"))
             if w[0] == "dblclick":
                 w = ("click",) + w[1:]      # renamed on purpose (a double flag is set): not a change
@@ -1705,7 +1705,7 @@ class TestRunner:
             for h in self.loc.find(page, s.get("query") or s["step"], max=40):      # the repair named the element to look for
                 if h["locator"] == s["_pin"]:
                     js, lv = self.code_loc(page, h, s["step"])
-                    ok = self._until(lambda: lv.is_visible())
+                    ok = self._until(lambda lv=lv: lv.is_visible())
                     lines.append(f"await expect({js}).toBeVisible();")
                     return ok, "the element is shown" if ok else "the element is not shown", "recovery"
         t = (s.get("target") or "").strip()
@@ -2536,7 +2536,7 @@ class TestRunner:
         for kind in ("radio", "checkbox"):
             one = page.get_by_role(kind, name=name)
             if one.count() == 1:
-                got = self._until(lambda: one.is_checked())
+                got = self._until(lambda one=one: one.is_checked())
                 lines.append(f"await expect(page.getByRole({_q(kind)}, {{ name: {_q(name)} }})).toBeChecked();")
                 return got, f"{name!r} is chosen" if got else f"{name!r} is not chosen"
         return None
@@ -2613,7 +2613,7 @@ class TestRunner:
             return res
         usage, events = dict(res.usage), list(res.events)
         again, note = res, ""
-        for n in range(2):
+        for _ in range(2):
             # replay the repaired plan in a fresh browser; a run that has to heal again (the wrong element is chosen again)
             # holds dead ends in its script, so it is replayed once more with what the last run learned (banned elements)
             final = [dict(x) for x in again.steps if not x.get("_healed")]

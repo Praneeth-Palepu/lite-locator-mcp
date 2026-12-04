@@ -51,7 +51,6 @@ def test_a_repair_that_blames_an_earlier_step_bans_its_element(page, site):
                                      {"step": "Check the cart", "op": "verify_text", "value": "Items in cart: 1"}]})
     r = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0)
     page.goto(f"{site}/shopwrong.html")
-    sub = page.locator("#subscribe")
     steps = [{"step": "Open", "op": "open", "value": "x"},
              {"step": "Click Add to cart", "op": "click", "target": "Add to cart button"},
              {"step": "Check the cart", "op": "verify_text", "value": "Items in cart: 1"}]
@@ -76,7 +75,7 @@ def test_a_click_blocked_for_role_lookups_is_reached_by_its_css_path(page, site)
     page.evaluate("document.body.setAttribute('aria-hidden','true')")
     lines = []
     lv = page.get_by_role("button", name="Nothing like this", exact=True)       # what the role lookup now returns
-    res = r._unblock(page, lv, 'page.getByRole("button", { name: "x" })', {"step": "Add"}, "click", "", lines,
+    r._unblock(page, lv, 'page.getByRole("button", { name: "x" })', {"step": "Add"}, "click", "", lines,
                      RuntimeError("Timeout"), h)
     assert page.locator("#n").text_content() == "1" and "page.locator(" in lines[-1]
 
@@ -306,7 +305,7 @@ def test_an_element_that_vanished_while_the_page_replaced_its_content_is_chosen_
     r = TestRunner(lambda p: "0", wait=1, settle=0.8, validate=False, backtrack=0, action_timeout=2.0)
     page.goto(f"{site}/swap.html")
     page.wait_for_timeout(1800)       # the new list is in place
-    stale = next(h for h in r.loc.find(page, "Claw hammer", max=4) if "hammer" in h["doc"].lower())
+    next(h for h in r.loc.find(page, "Claw hammer", max=4) if "hammer" in h["doc"].lower())
     page.evaluate("document.getElementById('list').innerHTML = '<a href=\"#\" id=\"old1\" onclick=\"return false\">Old pliers</a>'")
     old = next(h for h in r.loc.find(page, "Old pliers", max=4) if "pliers" in h["doc"].lower())
     page.evaluate("setTimeout(() => { document.getElementById('list').innerHTML = '<a href=\"#\" id=\"new1\" "
