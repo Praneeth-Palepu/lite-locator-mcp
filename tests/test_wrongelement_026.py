@@ -108,3 +108,32 @@ def test_a_validation_that_heals_again_is_replayed_and_not_called_clean(page, si
     res = r.run(page, "Open the shop", steps)
     assert calls["n"] == 3 and any(e.startswith("validated") for e in res.events)
     assert any("heal again" in e for e in res.events)
+
+
+def test_a_blame_on_an_element_that_names_the_step_is_refused(page, site):
+    """"Open the cart" went to the Cart link: a repair that blames it has misread the failure."""
+    def llm(prompt):
+        return json.dumps({"diagnosis": "x", "decision": "steps", "wrong_step": 2,
+                           "steps": [{"step": "Check", "op": "verify_text", "value": "Items in cart: 1"}]})
+    r = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0)
+    page.goto(f"{site}/shopwrong.html")
+    steps = [{"step": "Open", "op": "open", "value": "x"}, {"step": "Click Add to cart", "op": "click",
+             "target": "Add to cart button"}, {"step": "Check", "op": "verify_text", "value": "Items in cart: 1"}]
+    log = [dict(step="Open", op="open", ok=True, info="", chosen_by="-", code=[], locator=None, key="open|x"),
+           dict(step="Click Add to cart", op="click", ok=True, info="", chosen_by="library", code=[],
+                locator="css:#n", key="click|add to cart button", named=True),
+           dict(step="Check", op="verify_text", ok=False, info="no", chosen_by="-", code=[], locator=None, key="x")]
+    r._replan(page, "Click Add to cart\nCheck", steps, 2, log, "'Items in cart: 1' is not shown", check=True)
+    assert r._banned == []
+
+
+def test_optional_repeats_of_the_same_step_are_collapsed(page, site):
+    def llm(prompt):
+        rep = {"step": "Remove it", "op": "click", "target": "Remove link", "optional": True}
+        return json.dumps({"diagnosis": "x", "decision": "steps", "steps": [
+            {"step": "Remove it", "op": "click", "target": "Remove link"}, dict(rep), dict(rep), dict(rep)]})
+    r = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0)
+    page.goto(f"{site}/shopwrong.html")
+    steps = [{"step": "Remove it", "op": "click", "target": "Remove link"}]
+    new = r._replan(page, "Remove it", steps, 0, [], "no matching element")
+    assert [x["op"] for x in new] == ["click"]

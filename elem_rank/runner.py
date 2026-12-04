@@ -417,7 +417,7 @@ class TestRunner:
         self.action_timeout, self.validate, self._validating = action_timeout, validate, False
         self.budget, self.progress, self._t0, self.plan_issues = budget, progress, None, []
         self._tried, self._attempts = [], []
-        self._banned, self._last_hit = [], None
+        self._banned, self._last_hit, self._last_named = [], None, False
         self._last_nav, self._avoid_for, self._avoid, self.unverified = None, {}, [], []
         self.case_text = ""
         self._case, self.events, self.assumed, self._form_on = "", [], [], False
@@ -663,6 +663,7 @@ class TestRunner:
         hit, who = self._pick(page, s, op, list(exclude) + banned, note, wide)
         if hit:
             self._last_hit = hit["locator"]
+            self._last_named = self._names_it(s, hit)
         return hit, who
 
     _SKIP_WORDS = set("the a an of to on in for first second third fourth fifth last next previous any button link icon "
@@ -2019,7 +2020,10 @@ class TestRunner:
         culprit = None
         try:
             w = int(got.get("wrong_step")) if isinstance(got, dict) else 0
-            if 0 < w <= len(log) and log[w - 1].get("locator") and log[w - 1].get("ok"):
+            if 0 < w <= len(log) and log[w - 1].get("locator") and log[w - 1].get("ok") \
+                    and not log[w - 1].get("named"):
+                # only an element whose own text does not name the step can be the wrong one: a repair that blames the
+                # "Cart" link for "Open the cart" has misread the failure, and banning it would lose the right element
                 culprit = log[w - 1]
                 cs = next((x for x in steps if x.get("step") == culprit.get("step")), {})
                 words = {x.rstrip("s") for x in _words(cs.get("target") or cs.get("query") or culprit.get("step") or "").split()
@@ -2031,6 +2035,13 @@ class TestRunner:
             pass
         new = self._steps_from(text, case, numbered=False)[: max(1, len(steps) - k) + 3]
         self._attempts[-1] += "; wrote: " + (" | ".join(str(x.get("step") or x.get("op"))[:50] for x in new[:3]) or "nothing")
+        keep = []
+        for x in new:       # "the same optional click, again and again" is padding, not a repair
+            if keep and x.get("optional") and (x.get("op"), x.get("target"), x.get("value")) == \
+                    (keep[-1].get("op"), keep[-1].get("target"), keep[-1].get("value")):
+                continue
+            keep.append(x)
+        new = keep
         for x in new:       # steps the case's numbering can not map: keep their own wording
             x.setdefault("step", " ".join(str(y) for y in (x.get("op"), x.get("target"), x.get("value")) if y))
         key = lambda x: (x.get("op"), str(x.get("target")).lower(), str(x.get("value")).lower())     # noqa: E731
@@ -2447,7 +2458,7 @@ class TestRunner:
                 i += 1
                 break
             self._avoid = self._avoid_for.get(i, [])
-            self._last_nav, log0, self._last_hit = None, len(log), None
+            self._last_nav, log0, self._last_hit, self._last_named = None, len(log), None, False
             i += 1
             self._emit("start", i=i, op=s.get("op"), step=(s.get("step") or "")[:120],
                        llm_calls=sum(u["calls"] for u in self.usage.values()))
@@ -2468,7 +2479,7 @@ class TestRunner:
                     # a repair that does nothing visible is not a repair: the model is asked again, with that result
                     ok, info = False, f"the repaired click ran but changed nothing on the page ({info[:160]})"
                 log.append(dict(step=s.get("step"), op=s.get("op"), ok=ok, info=info, chosen_by=who, code=lines[n0:],
-                                locator=self._last_hit, key=self._key(s)))
+                                locator=self._last_hit, key=self._key(s), named=self._last_named))
                 self._emit("end", i=i, ok=ok, info=(info or "")[:160], by=who)
                 if not ok:
                     break
