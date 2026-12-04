@@ -31,5 +31,9 @@
  "clean_parabank": "https://parabank.parasoft.com/parabank/index.htm",
  "clean_ats_cart": "https://automationteststore.com/",
  "clean_wdu_contact": "https://webdriveruniversity.com/Contact-Us/contactus.html",
- "clean_wikipedia": "https://en.wikipedia.org/wiki/Main_Page"
+ "clean_wikipedia": "https://en.wikipedia.org/wiki/Main_Page",
+ "clean_hn_login": "https://news.ycombinator.com/login",
+ "clean_python_dl": "https://www.python.org/downloads/",
+ "clean_jqueryui_accordion": "https://jqueryui.com/accordion/",
+ "clean_wdu_controls": "https://webdriveruniversity.com/Dropdown-Checkboxes-Radio-Buttons/index.html"
 }

@@ -1,0 +1,8 @@
+Title: Visitor tries the accordion and datepicker demos
+1. Open https://jqueryui.com/accordion/
+2. In the demo, click the Section 2 header
+3. Make sure the text Sed non urna is shown
+4. Click Datepicker in the sidebar
+5. Make sure the page says Datepicker
+6. In the demo, click the date field and pick the 15th day
+7. Make sure the date field is not empty

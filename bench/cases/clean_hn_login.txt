@@ -1,0 +1,8 @@
+Title: Visitor tries to log in with wrong details on Hacker News
+1. Open https://news.ycombinator.com/login
+2. Make sure the page shows Create Account
+3. Type demo in the first username field and secret in the first password field
+4. Click the first login button
+5. Make sure the page says Bad login
+6. Click the Hacker News logo to go to the home page
+7. Make sure the new link is shown in the top bar

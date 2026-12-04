@@ -1,0 +1,8 @@
+Title: Visitor finds the Windows downloads and searches the site
+1. Open https://www.python.org/downloads/
+2. Make sure the page says Download Python
+3. Click the Windows link in the main content
+4. Make sure the page says Python Releases for Windows
+5. Click the Python logo to go to the home page
+6. Search for asyncio
+7. Make sure the results mention asyncio

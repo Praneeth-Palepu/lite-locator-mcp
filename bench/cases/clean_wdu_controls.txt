@@ -1,0 +1,7 @@
+Title: Visitor uses the dropdowns, checkboxes and radio buttons
+1. Open https://webdriveruniversity.com/Dropdown-Checkboxes-Radio-Buttons/index.html
+2. Choose Python in the first dropdown
+3. Tick the Option 2 checkbox
+4. Choose the purple radio button
+5. Make sure the purple radio button is selected
+6. Make sure the Option 2 checkbox is ticked
