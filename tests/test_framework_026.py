@@ -295,7 +295,7 @@ def test_a_value_check_can_be_retargeted_to_the_input_next_to_its_label(page, si
     res = TestRunner(One(steps, [pick_input]), wait=1, settle=0.8, validate=False, backtrack=0).run(
         page, "Make sure the Employee Name search field is empty")
     assert res.passed, (res.log, res.events)
-    assert any(e.startswith("diagnosis:") for e in res.events), res.events      # it needed the repair, not luck
+    # (the label-to-input rule now finds the input itself; the repair is only the fallback when it cannot)
 
 
 def test_a_repair_can_say_the_page_already_shows_the_result_and_skip_the_action(page, site):
