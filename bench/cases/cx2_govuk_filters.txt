@@ -1,0 +1,18 @@
+Title: Citizen narrows down a GOV.UK search with filters and sorting
+1. Open https://www.gov.uk/search/all?keywords=passport
+2. Accept the additional cookies if the cookie banner is shown
+3. Make sure the page shows a number of results
+4. Make sure the keyword field holds passport
+5. Choose Updated (newest) in the Sort by dropdown
+6. Apply the sort
+7. Make sure Updated (newest) is the selected sort order
+8. Type 1 in the Updated after day field, 1 in the month field and 2024 in the year field
+9. Apply the filters
+10. Make sure the page still shows a number of results
+11. Open the first result
+12. Make sure the page has a main heading
+13. Go back to the search results
+14. Make sure the Updated (newest) sort is still selected
+15. Clear the keyword field and type visa
+16. Search again
+17. Make sure the results mention visa

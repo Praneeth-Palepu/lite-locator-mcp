@@ -1,0 +1,19 @@
+Title: Reader works through an encyclopedia article
+1. Open https://en.wikipedia.org/wiki/Alan_Turing
+2. Make sure the heading is Alan Turing
+3. Make sure the contents list has at least 10 entries
+4. Click Personal life in the contents list
+5. Make sure the heading Personal life is shown
+6. Click Death in the contents list
+7. Make sure the heading Death is shown
+8. Click Legacy and reception in the contents list
+9. Make sure the heading Legacy and reception is shown
+10. Open the View history tab
+11. Make sure the page says Revision history
+12. Go back to the article
+13. Open the Talk tab
+14. Make sure the page says Talk:Alan Turing
+15. Go back to the article with the Article tab
+16. Switch the language to Français
+17. Make sure the page address contains fr.wikipedia.org
+18. Make sure the heading is Alan Turing

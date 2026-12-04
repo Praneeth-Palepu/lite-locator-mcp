@@ -49,5 +49,8 @@
  "cx_datatables_long": "https://datatables.net/examples/basic_init/zero_configuration.html",
  "cx_parabank_long": "https://parabank.parasoft.com/parabank/index.htm",
  "cx_internet_tour": "https://the-internet.herokuapp.com/",
- "cx_books_long": "https://books.toscrape.com"
+ "cx_books_long": "https://books.toscrape.com",
+ "cx2_govuk_filters": "https://www.gov.uk/search/all?keywords=passport",
+ "cx2_wikipedia_article": "https://en.wikipedia.org/wiki/Alan_Turing",
+ "cx2_testpages_form": "https://testpages.eviltester.com/styled/basic-html-form-test.html"
 }

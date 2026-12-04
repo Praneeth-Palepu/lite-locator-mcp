@@ -1,0 +1,15 @@
+Title: Tester submits the HTML form and checks what was processed
+Steps | Expected result
+1. Open https://testpages.eviltester.com/styled/basic-html-form-test.html | The HTML Form Test Page is shown
+2. Type asha as the username | -
+3. Type s3cret as the password | -
+4. Type Please confirm my booking as the comments | -
+5. Tick Checkbox Item 1 and Checkbox Item 3 | Both are ticked
+6. Choose Radio Item 2 | Radio Item 2 is selected
+7. Select Selection Item 1 and Selection Item 3 in the multiple select | -
+8. Choose Drop Down Item 4 in the dropdown | Drop Down Item 4 is selected
+9. Click Submit | The Processed Form Details page is shown
+10. Check the page | The page shows the username asha
+11. Check the page | The page shows the comments Please confirm my booking
+12. Check the page | The page shows Radio Item 2 as the radio value
+13. Check the page | The page shows Drop Down Item 4 as the dropdown value
