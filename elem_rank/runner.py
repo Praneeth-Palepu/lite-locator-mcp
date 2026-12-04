@@ -390,13 +390,15 @@ class TestRunner:
     wait_text = 30.0    # seconds a wait(text) step waits for the text (the script allows twice as long: a slow day is not a failure)
 
     def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None, replan=4, settle=3.0,
-                 backtrack=1, base_url=None, action_timeout=10.0, validate=True, budget=None, progress=None):
+                 backtrack=1, base_url=None, action_timeout=10.0, validate=True, budget=None, progress=None, restart=True):
         """llm: a LangChain chat model (anything with .invoke returning a message) or a function prompt -> text.
         planner: a different model for the one planning call per test case (e.g. the same model in JSON mode).
         margin: how far (fused z-score units) the top match must lead the second to act without the LLM.
         strict: the LLM chooses every element (for re-running a failed case).
         settle: seconds to wait for a click's effect before reporting "no change" (raise it for slow servers).
         replan: (default 4) how many times per case the planner may rewrite the remaining steps after an action step fails
+        restart: when a run still fails after its repairs, start over once in a fresh browser: the planner is shown what
+            the failed run did and learned, and writes the whole step list again from the first step.
         validate: when a run needed healing (a replan), replay the repaired plan once in a fresh browser context. The
             first run leaves state behind that the script does not repeat (a field filled in a discarded try), so only a
             replay proves the script. It is the result when it passes; when it fails the replay's failure is reported.
@@ -414,6 +416,7 @@ class TestRunner:
         progress: a file path (one JSON line per step start and end, flushed at once, so it survives a killed process) or
             a function that receives each event as a dict. Tells where a run was when it stalled."""
         self.replan, self.settle, self.backtrack, self.base_url = replan, settle, backtrack, base_url
+        self.restart = restart
         self.action_timeout, self.validate, self._validating = action_timeout, validate, False
         self.budget, self.progress, self._t0, self.plan_issues = budget, progress, None, []
         self._tried, self._attempts = [], []
@@ -462,11 +465,11 @@ class TestRunner:
 
     NEEDS_VALUE = {"type", "select", "verify_text", "verify_value", "verify_absent"}
 
-    def plan(self, case):
+    def plan(self, case, lessons=""):
         base = f"(The site under test is {self.base_url}.)\n" if self.base_url else ""
         if self._t0 is None:
             self._t0 = time.time()
-        steps = self._steps_from(self.ask(PLAN + base + case, "plan"), case)
+        steps = self._steps_from(self.ask(PLAN + base + case + lessons, "plan"), case)
         return self._complete(steps, case)
 
     def _complete(self, steps, case):
@@ -2415,6 +2418,8 @@ class TestRunner:
         self._t0 = time.time()
         res = self._run_once(page, case, steps)
         browser = getattr(page.context, "browser", None)
+        if not res.passed and self.restart and not self._validating and browser and not self._over():
+            res = self._restart(browser, case, res)
         if not (self.validate and not self._validating and res.passed and res.healed and browser):
             return res
         usage, events = dict(res.usage), list(res.events)
@@ -2445,6 +2450,46 @@ class TestRunner:
             note = events[-1]
         again.usage, again.events = usage, events + [note]
         self.usage = usage
+        return again
+
+    def _lessons(self, res):
+        """What a failed run learned, for the planner that starts over: each step with its result, then the diagnoses."""
+        rows = []
+        for n, x in enumerate(res.log, 1):
+            code = " ".join(x.get("code") or [])[:110]
+            rows.append(f"{n}. {'OK' if x['ok'] or x.get('healed') else 'FAILED'} {x.get('step')!r}"
+                        + (f" -> {code}" if code else "") + ("" if x["ok"] else f" ({str(x.get('info'))[:110]})"))
+        notes = [e for e in res.events if e.startswith(("diagnosis:", "wrong element:", "skipped"))]
+        return ("\n\nA first attempt at this test case, in a browser, failed. What it did, and what it learned:\n"
+                + "\n".join(rows)[-2200:] + "\n" + "\n".join(f"- {e[:230]}" for e in notes[-6:])
+                + "\nThe browser is now new and empty again (nothing added, nobody logged in). Write the COMPLETE list of "
+                "steps again, from the very first one, so that the mistakes above do not happen: in the order a person "
+                "would do them, one action per step, with the page's own words for each element (not the words the "
+                "attempt guessed wrong).\n")
+
+    def _restart(self, browser, case, res):
+        """The repairs did not save the run: start over in a fresh browser with the planner told what went wrong."""
+        usage, events = dict(res.usage), list(res.events)
+        ctx = browser.new_context()
+        self._validating = True     # keeps the elements the first attempt was blamed for, and no second restart
+        try:
+            steps = self.plan(case, self._lessons(res))
+            again = self._run_once(ctx.new_page(), case, steps)
+        except Exception as e:
+            self._validating = False
+            ctx.close()
+            res.events = events + [f"restart: could not plan again ({str(e)[:100]})"]
+            return res
+        finally:
+            self._validating = False
+            ctx.close()
+        for k, u in again.usage.items():
+            v = usage.setdefault(k, {"calls": 0, "input_tokens": 0, "output_tokens": 0})
+            for f in ("calls", "input_tokens", "output_tokens"):
+                v[f] += u.get(f, 0)
+        again.usage, self.usage = usage, usage
+        again.events = events + ["restart: the run failed after its repairs; it was planned again from the first step in a "
+                                 "fresh browser" + (" and passed" if again.passed else " and failed too")] + again.events
         return again
 
     def _run_once(self, page, case, steps=None):

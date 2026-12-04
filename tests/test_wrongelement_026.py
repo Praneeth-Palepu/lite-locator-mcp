@@ -148,3 +148,28 @@ def test_a_link_with_a_hidden_twin_is_exported_with_first(page, site):
     assert js.endswith(".first()") and js.startswith("page.getByRole(")
     h2 = next(h for h in r.loc.find(page, "Other", max=8) if "Other" in h["doc"])
     assert not r.code_loc(page, h2, "Click Other")[0].endswith(".first()")
+
+
+def test_a_failed_run_starts_over_in_a_fresh_browser_with_what_it_learned(page, site):
+    seen = []
+
+    def llm(prompt):
+        if prompt.startswith("Convert"):
+            seen.append(prompt)
+            tgt = "Add to cart" if "A first attempt" in prompt else "Zorblax widget"
+            return json.dumps({"steps": [
+                {"step": "Open the shop", "op": "open", "value": f"{site}/shopwrong.html"},
+                {"step": "Click Add to cart", "op": "click", "target": tgt},
+                {"step": "Check the cart", "op": "verify_text", "value": "Items in cart: 1"}]})
+        if prompt.startswith("A test runner is running"):
+            return json.dumps({"diagnosis": "the page really shows one", "decision": "fail", "steps": []})
+        return "1" if "Add to cart" in prompt and not prompt.startswith("Test step that") else "0"
+    r = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0, replan=0)
+    res = r.run(page, "Open the shop\nClick Add to cart\nCheck the cart shows Items in cart: 1")
+    assert res.passed, res.events
+    assert len(seen) == 2 and "A first attempt" in seen[1] and "Check the cart" in seen[1]
+    assert any(e.startswith("restart:") and e.endswith("and passed") for e in res.events)
+    r2 = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0, replan=0, restart=False)
+    seen.clear()
+    assert not r2.run(page, "Open the shop\nClick Add to cart\nCheck the cart shows Items in cart: 1").passed
+    assert len(seen) == 1
