@@ -521,7 +521,7 @@ class TestRunner:
     def _without_value(text, value):
         """The step's words minus the text it expects: rules that read words like first / last / empty must not read them
         inside the message the step checks ("Last name is required")."""
-        v = str(value or "").strip()
+        v = str(value or "").strip().rstrip(".!?:; ")      # the model adds the full stop the step sentence does not have
         if len(v) < 4 or v.lower() in ("checked", "unchecked"):
             return text
         return re.sub(re.escape(v), " ", text, flags=re.I)

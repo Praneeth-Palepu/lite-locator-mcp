@@ -291,3 +291,11 @@ def test_a_link_to_a_place_in_the_same_page_counts_as_an_effect(page, site):
     ok, info, who = r._exec(page, {"step": "Click Death in the contents list", "op": "click", "target": "Death link",
                                    "_repair": True, "query": "Click Death in the contents list"}, [])
     assert ok and "scrolled" in info, info
+
+
+def test_the_expected_text_is_removed_from_the_step_even_with_a_full_stop(page, site):
+    r = TestRunner(lambda p: "0", wait=1, settle=0.8, validate=False, backtrack=0)
+    got = r._steps_from(json.dumps({"steps": [{"step": "Then an error says First name is required", "op": "verify_text",
+                                               "value": "First name is required."}]}),
+                        "Then an error says First name is required", numbered=False)
+    assert got[0]["op"] == "verify_text"
