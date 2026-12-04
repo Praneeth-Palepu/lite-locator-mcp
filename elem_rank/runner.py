@@ -1147,7 +1147,7 @@ class TestRunner:
                     break
                 page.wait_for_timeout(800)
                 hit, who = self.pick(page, s, op)
-        tried = []
+        tried, vanished = [], 0
         while hit:
             js, lv = self.code_loc(page, hit, s["step"])
             if action == "select" and not lv.evaluate("e => e.tagName === 'SELECT'"):
@@ -1191,6 +1191,15 @@ class TestRunner:
                 if "context was destroyed" in str(e) or "navigation" in str(e).lower():
                     self._settle(page)      # the click went through and the page moved on while act() was looking
                     res = f"Navigated to a new page. Page: {page.title()} {page.url}"
+                elif action in ("click", "check", "uncheck") and re.search(r"Timeout", str(e)) and vanished < 2 \
+                        and self._gone(lv):
+                    # the element was in the page when it was chosen and is gone now: the page was still replacing its
+                    # content (new search results over the old ones). Let it finish, then choose again.
+                    vanished += 1
+                    self._settle(page)
+                    page.wait_for_timeout(1000)
+                    hit, who = self.pick(page, s, op)
+                    continue
                 elif action in ("click", "check", "uncheck") and re.search(r"intercepts pointer|Timeout", str(e)):
                     res = self._unblock(page, lv, js, s, action, v, lines, e, hit)
                 else:
@@ -1248,6 +1257,13 @@ class TestRunner:
         return False, "no matching element", who
 
     _direct = False
+
+    @staticmethod
+    def _gone(lv):
+        try:
+            return lv.count() == 0
+        except Exception:
+            return False
 
     def _unblock(self, page, lv, js, s, action, v, lines, err, hit=None):
         """The element is there but the action timed out: something sits on top of it (a dropdown, a banner, a dialog), or

@@ -299,3 +299,26 @@ def test_the_expected_text_is_removed_from_the_step_even_with_a_full_stop(page, 
                                                "value": "First name is required."}]}),
                         "Then an error says First name is required", numbered=False)
     assert got[0]["op"] == "verify_text"
+
+
+def test_an_element_that_vanished_while_the_page_replaced_its_content_is_chosen_again(page, site):
+    """The first product was chosen from the old results; the new results replace them before the click."""
+    r = TestRunner(lambda p: "0", wait=1, settle=0.8, validate=False, backtrack=0, action_timeout=2.0)
+    page.goto(f"{site}/swap.html")
+    page.wait_for_timeout(1800)       # the new list is in place
+    stale = next(h for h in r.loc.find(page, "Claw hammer", max=4) if "hammer" in h["doc"].lower())
+    page.evaluate("document.getElementById('list').innerHTML = '<a href=\"#\" id=\"old1\" onclick=\"return false\">Old pliers</a>'")
+    old = next(h for h in r.loc.find(page, "Old pliers", max=4) if "pliers" in h["doc"].lower())
+    page.evaluate("setTimeout(() => { document.getElementById('list').innerHTML = '<a href=\"#\" id=\"new1\" "
+                  "onclick=\"document.getElementById(\\'s\\').textContent=\\'opened hammer\\';return false\">Claw hammer</a>' }, 500)")
+    calls = []
+    real = r.pick
+
+    def pick(pg, s, op, **kw):
+        calls.append(1)
+        return (old, "library") if len(calls) == 1 else real(pg, s, op, **kw)
+    r.pick = pick
+    page.evaluate("document.getElementById('old1') && document.getElementById('old1').remove()")
+    ok, info, who = r._exec(page, {"step": "Open the first product in the results", "op": "click",
+                                   "target": "Claw hammer link", "query": "Open the first product in the results"}, [])
+    assert len(calls) >= 2 and ok, (calls, ok, info)
