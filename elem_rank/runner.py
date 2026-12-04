@@ -2017,6 +2017,7 @@ class TestRunner:
             self.events.append(f"diagnosis: {str(got['diagnosis'])[:200]}")
             self._attempts[-1] += f"; concluded: {str(got['diagnosis'])[:160]}"
         if isinstance(got, dict) and str(got.get("decision", "")).lower() == "fail":
+            self.events.append("decided: the page does not do what the case says")
             return []
         if isinstance(got, dict) and str(got.get("decision", "")).lower() == "skip" and not check \
                 and s.get("op") in ACTION:
@@ -2418,7 +2419,9 @@ class TestRunner:
         self._t0 = time.time()
         res = self._run_once(page, case, steps)
         browser = getattr(page.context, "browser", None)
-        if not res.passed and self.restart and not self._validating and browser and not self._over():
+        if not res.passed and self.restart and not self._validating and browser and not self._over() \
+                and not any(e.startswith("decided: the page does not do") for e in res.events[-3:]):
+            # (a run that ended because the planner judged the page itself wrong would only fail again)
             res = self._restart(browser, case, res)
         if not (self.validate and not self._validating and res.passed and res.healed and browser):
             return res

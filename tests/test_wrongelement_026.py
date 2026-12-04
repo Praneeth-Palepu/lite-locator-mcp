@@ -173,3 +173,19 @@ def test_a_failed_run_starts_over_in_a_fresh_browser_with_what_it_learned(page, 
     seen.clear()
     assert not r2.run(page, "Open the shop\nClick Add to cart\nCheck the cart shows Items in cart: 1").passed
     assert len(seen) == 1
+
+
+def test_no_restart_when_the_planner_judged_the_page_itself_wrong(page, site):
+    seen = []
+
+    def llm(prompt):
+        if prompt.startswith("Convert"):
+            seen.append(prompt)
+            return json.dumps({"steps": [{"step": "Open the shop", "op": "open", "value": f"{site}/shopwrong.html"},
+                                         {"step": "Check", "op": "verify_text", "value": "Items in cart: 9"}]})
+        if prompt.startswith("A test runner is running"):
+            return json.dumps({"diagnosis": "the page shows 0", "decision": "fail", "steps": []})
+        return "0"
+    r = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0)
+    res = r.run(page, "Open the shop\nCheck the cart shows Items in cart: 9")
+    assert not res.passed and len(seen) == 1 and not any(e.startswith("restart:") for e in res.events)
