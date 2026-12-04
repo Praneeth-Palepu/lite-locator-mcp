@@ -1084,7 +1084,7 @@ class TestRunner:
                     self._settle(page)      # the click went through and the page moved on while act() was looking
                     res = f"Navigated to a new page. Page: {page.title()} {page.url}"
                 elif action in ("click", "check", "uncheck") and re.search(r"intercepts pointer|Timeout", str(e)):
-                    res = self._unblock(page, lv, js, s, action, v, lines, e)
+                    res = self._unblock(page, lv, js, s, action, v, lines, e, hit)
                 else:
                     raise
             finally:
@@ -1134,7 +1134,7 @@ class TestRunner:
 
     _direct = False
 
-    def _unblock(self, page, lv, js, s, action, v, lines, err):
+    def _unblock(self, page, lv, js, s, action, v, lines, err, hit=None):
         """The element is there but the action timed out: something sits on top of it (a dropdown, a banner, a dialog), or
         it is out of view. A person presses Escape, scrolls to it, and if it still does not go, clicks the element itself.
         Each rung is recorded in the script; the result says which one worked. Raises the original error if none does."""
@@ -1163,7 +1163,16 @@ class TestRunner:
                     del lines[n:]
             if action == "click":
                 try:      # last rung: the click event on the element itself, past whatever covers it
-                    lv.dispatch_event("click")
+                    try:
+                        lv.dispatch_event("click")
+                    except Exception:
+                        # a full-page overlay (an ad) hides the page from role lookups: the role+name finds nothing, but the
+                        # element is still in the page. Reach it by its css path instead.
+                        css = ((hit or {}).get("element") or {}).get("css")
+                        if not css or page.locator(css).count() != 1:
+                            raise
+                        js = f"page.locator({_q(css)})"
+                        page.locator(css).dispatch_event("click")
                     page.wait_for_timeout(500)
                     lines.append(f"await {js}.dispatchEvent('click');")
                     self.events.append(f"unblocked {s.get('step')!r}: clicked the element directly (something covered it)")

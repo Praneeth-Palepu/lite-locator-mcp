@@ -66,3 +66,16 @@ def test_a_repair_that_blames_an_earlier_step_bans_its_element(page, site):
     assert new and new[0]["op"] == "click"      # the click is written again: not cut as a repeat of a done step
     again, who = r.pick(page, steps[1], "click")
     assert again is None or again["locator"] != css
+
+
+def test_a_click_blocked_for_role_lookups_is_reached_by_its_css_path(page, site):
+    """An overlay marks the page aria-hidden: getByRole finds nothing, the element is still there."""
+    r = TestRunner(lambda p: "0", wait=1, settle=0.8, validate=False, backtrack=0)
+    page.goto(f"{site}/shopwrong.html")
+    h = next(h for h in r.loc.find(page, "Add to cart", max=8) if "Add to cart" in h["doc"])
+    page.evaluate("document.body.setAttribute('aria-hidden','true')")
+    lines = []
+    lv = page.get_by_role("button", name="Nothing like this", exact=True)       # what the role lookup now returns
+    res = r._unblock(page, lv, 'page.getByRole("button", { name: "x" })', {"step": "Add"}, "click", "", lines,
+                     RuntimeError("Timeout"), h)
+    assert page.locator("#n").text_content() == "1" and "page.locator(" in lines[-1]
