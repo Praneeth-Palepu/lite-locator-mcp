@@ -281,3 +281,13 @@ def test_a_count_that_found_the_wrong_group_lets_the_model_pick_the_group(page, 
     ok, info, who = r._op_verify_count(page, {"step": "Make sure the table lists 2 entries", "target": "zorblax", "op": "verify_count"},
                                        "2", [])
     assert ok and who == "llm" and seen and "never by how many it has" in seen[0]
+
+
+def test_a_link_to_a_place_in_the_same_page_counts_as_an_effect(page, site):
+    def llm(p):
+        return next((ln.split(".")[0] for ln in p.splitlines() if ln[:1].isdigit() and "[link]" in ln), "0")
+    r = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0)
+    page.goto(f"{site}/anchors.html")
+    ok, info, who = r._exec(page, {"step": "Click Death in the contents list", "op": "click", "target": "Death link",
+                                   "_repair": True, "query": "Click Death in the contents list"}, [])
+    assert ok and "scrolled" in info, info

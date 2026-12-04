@@ -1169,6 +1169,10 @@ class TestRunner:
             m0 = self._marks(page)
             tabs = list(page.context.pages)
             url0, n0 = page.url, len(lines)
+            try:
+                scroll0 = page.evaluate("window.scrollY")
+            except Exception:
+                scroll0 = 0
             fx = self._fx_start(page, lv) if action == "click" else None
             href = None
             if action == "click":
@@ -1197,6 +1201,13 @@ class TestRunner:
             self._form_on = self._mark_form(lv) if action in ("fill", "keys") else False
             self.dialogs += [m[2] for m in re.finditer(r"A browser dialog appeared: (['\"])(.*?)\1 \(it was", res)]
             changed = "No change detected" not in res or "dialog appeared" in res or "new tab opened" in res
+            if not changed and action == "click":
+                try:    # a link to a place in the same page changes nothing in the tree: the page scrolled, or the address changed
+                    moved = abs(page.evaluate("window.scrollY") - scroll0) > 40 or page.url != url0
+                except Exception:
+                    moved = False
+                if moved:
+                    res, changed = "The page scrolled to another place (or its address changed).\n" + res, True
             quiet_ok = False
             suspect = False
             if action == "click" and changed:
