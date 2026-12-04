@@ -1,0 +1,11 @@
+Title: Complete the web form
+1. Open the form page
+2. Make sure the first name field is empty
+3. Type Asha in the first name and Rao in the last name
+4. Type QA Engineer as the job title
+5. Choose the College education level
+6. Tick the Female sex checkbox
+7. Choose 5-9 years of experience in the dropdown
+8. Type 12/05/2026 as the date
+9. Click Submit
+10. Make sure the page says The form was successfully submitted

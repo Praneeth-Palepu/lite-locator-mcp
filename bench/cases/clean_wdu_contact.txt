@@ -1,0 +1,10 @@
+Title: Visitor contacts the team and resets the form
+1. Open the contact form
+2. Type Asha as the first name and Rao as the last name
+3. Type asha.rao@example.com as the email and Please call me back as the comments
+4. Click Reset
+5. Make sure the first name field is empty
+6. Type Asha as the first name and Rao as the last name
+7. Type asha.rao@example.com as the email and Please call me back as the comments
+8. Click Submit
+9. Make sure the page says Thank You for your Message

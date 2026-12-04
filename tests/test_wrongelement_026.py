@@ -79,3 +79,32 @@ def test_a_click_blocked_for_role_lookups_is_reached_by_its_css_path(page, site)
     res = r._unblock(page, lv, 'page.getByRole("button", { name: "x" })', {"step": "Add"}, "click", "", lines,
                      RuntimeError("Timeout"), h)
     assert page.locator("#n").text_content() == "1" and "page.locator(" in lines[-1]
+
+
+def test_a_validation_run_keeps_the_banned_elements_but_a_new_run_does_not(page, site):
+    steps = [{"step": "Open", "op": "open", "value": f"{site}/shopwrong.html"}]
+    r = TestRunner(lambda p: "0", wait=1, settle=0.8, validate=False, backtrack=0)
+    r._banned = [("click", {"cart"}, 'css:#subscribe')]
+    r._validating = True
+    r._run_once(page, "Open", steps)
+    assert r._banned
+    r._validating = False
+    r._run_once(page, "Open", steps)
+    assert r._banned == []
+
+
+def test_a_validation_that_heals_again_is_replayed_and_not_called_clean(page, site):
+    """run(): the first run healed; the validation run heals too, so it is run once more and the event says so."""
+    calls = {"n": 0}
+
+    class R(TestRunner):
+        def _run_once(self, pg, case, steps=None):
+            calls["n"] += 1
+            res = super()._run_once(pg, case, steps)
+            res.log = ([{"healed": True, "ok": False, "step": "x"}] if calls["n"] < 3 else []) + res.log        # the first two runs healed, the third did not
+            return res
+    steps = [{"step": "Open", "op": "open", "value": f"{site}/shopwrong.html"}]
+    r = R(lambda p: "0", wait=1, settle=0.8, validate=True, backtrack=0)
+    res = r.run(page, "Open the shop", steps)
+    assert calls["n"] == 3 and any(e.startswith("validated") for e in res.events)
+    assert any("heal again" in e for e in res.events)

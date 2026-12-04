@@ -1,0 +1,11 @@
+Title: Shopper buys a laptop on the demo store
+1. Open the store
+2. Make sure the Samsung galaxy s6 phone is listed
+3. Open the Laptops category
+4. Make sure the Sony vaio i5 is listed
+5. Open the Sony vaio i5 and make sure its page shows a price
+6. Click Add to cart and accept the confirmation
+7. Go to the cart and make sure the Sony vaio i5 is in it
+8. Delete the Sony vaio i5 from the cart
+9. Make sure the cart is empty
+10. Go back to the home page and make sure the categories are still shown

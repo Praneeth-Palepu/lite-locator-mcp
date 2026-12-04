@@ -1,0 +1,10 @@
+Title: Visitor looks at renters insurance
+1. Open the renters insurance page
+2. Make sure the page heading says Renters insurance
+3. Make sure a zip code field is shown
+4. Open the FAQ section and make sure it has questions
+5. Open the Tips section and make sure it has tips
+6. Go to Auto insurance from the menu
+7. Make sure the heading says Car insurance
+8. Open the auto insurance discounts page and make sure the Good Student Discount is listed
+9. Open the Claims page and make sure it offers a way to find a repair shop

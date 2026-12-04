@@ -1,0 +1,9 @@
+Title: Shopper adds a skincare product and empties the cart
+1. Open the store
+2. Open the Skincare category
+3. Make sure the page lists products
+4. Add the first product to the cart
+5. Open the cart
+6. Make sure the cart has one product
+7. Remove the product from the cart
+8. Make sure the page says Your shopping cart is empty

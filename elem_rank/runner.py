@@ -2391,29 +2391,41 @@ class TestRunner:
         browser = getattr(page.context, "browser", None)
         if not (self.validate and not self._validating and res.passed and res.healed and browser):
             return res
-        first_usage, events = dict(res.usage), list(res.events)
-        final = [dict(x) for x in res.steps if not x.get("_healed")]
-        ctx = browser.new_context()
-        self._validating = True
-        try:
-            again = self._run_once(ctx.new_page(), case, final)
-        finally:
-            self._validating = False
-            ctx.close()
-        for k, u in first_usage.items():        # both runs' LLM calls count
-            v = again.usage.setdefault(k, {"calls": 0, "input_tokens": 0, "output_tokens": 0})
-            for f in ("calls", "input_tokens", "output_tokens"):
-                v[f] += u.get(f, 0)
-        again.events = events + [("validated: the repaired plan ran clean in a fresh browser context" if again.passed
-                                  else "replay in a fresh browser context failed: the first run left state behind")] \
-            + again.events
-        self.usage = again.usage
+        usage, events = dict(res.usage), list(res.events)
+        again, note = res, ""
+        for n in range(2):
+            # replay the repaired plan in a fresh browser; a run that has to heal again (the wrong element is chosen again)
+            # holds dead ends in its script, so it is replayed once more with what the last run learned (banned elements)
+            final = [dict(x) for x in again.steps if not x.get("_healed")]
+            ctx = browser.new_context()
+            self._validating = True
+            try:
+                again = self._run_once(ctx.new_page(), case, final)
+            finally:
+                self._validating = False
+                ctx.close()
+            for k, u in again.usage.items():
+                v = usage.setdefault(k, {"calls": 0, "input_tokens": 0, "output_tokens": 0})
+                for f in ("calls", "input_tokens", "output_tokens"):
+                    v[f] += u.get(f, 0)
+            events += again.events
+            if not again.passed:
+                note = "replay in a fresh browser context failed: the first run left state behind"
+                break
+            if not again.healed:
+                note = "validated: the repaired plan ran clean in a fresh browser context"
+                break
+            events.append("the replay in a fresh browser context had to heal again: its script still holds the dead ends")
+            note = events[-1]
+        again.usage, again.events = usage, events + [note]
+        self.usage = usage
         return again
 
     def _run_once(self, page, case, steps=None):
         self.usage, self.last_change, self.dialogs = {}, "", []
         self.vars, self._declared, self._case = {}, set(), case
-        self._tried, self._attempts, self._banned = [], [], []
+        self._tried, self._attempts = [], []
+        self._banned = self._banned if self._validating else []     # a validation run keeps what the first run learned
         self.events, self.assumed, self.case_text = [], [], case
         steps = list(steps or self.plan(case))
         try:

@@ -1,0 +1,11 @@
+Title: Shopper searches and fills the cart
+1. Open the products page
+2. Make sure the page lists products
+3. Search for dress
+4. Make sure the search results heading is shown and a Dress is in the results
+5. Add the first product to the cart
+6. Continue shopping from the confirmation
+7. Open the cart
+8. Make sure the cart has one product
+9. Remove that product from the cart
+10. Make sure the cart is empty

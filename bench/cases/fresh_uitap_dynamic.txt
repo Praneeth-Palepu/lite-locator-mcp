@@ -1,0 +1,10 @@
+Title: Dynamic content on the UI test playground
+1. Open the AJAX Data page
+2. Click the button triggering the AJAX request
+3. Make sure the data from the server is shown once it loads
+4. Go to the Home page
+5. Open the Text Input page
+6. Type Hello Blokx in the input and click the button
+7. Make sure the button now reads Hello Blokx
+8. Go to the Home page and open the Click page
+9. Click the button and make sure it turns green

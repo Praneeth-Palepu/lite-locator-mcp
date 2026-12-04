@@ -1,0 +1,9 @@
+Title: Visitor finds help and contact details
+1. Open the PEMCO home page
+2. Open the Sign In page and make sure it has a Sign in button and a password field
+3. Go back to the home page
+4. Open the Contact Us page
+5. Make sure the page lists ways to reach PEMCO, such as email and phone
+6. Make sure the Seattle headquarters is mentioned
+7. Search the site for discounts
+8. Make sure the page mentions discounts

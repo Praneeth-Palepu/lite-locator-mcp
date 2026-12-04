@@ -1,0 +1,9 @@
+Title: Reader looks up a scientist and checks the article
+1. Open the main page
+2. Search for Alan Turing
+3. Make sure the page heading is Alan Turing
+4. Make sure the article has a contents list
+5. Open the Talk tab
+6. Make sure the page says Talk:Alan Turing
+7. Go back to the article with the Read tab
+8. Make sure the heading is still Alan Turing

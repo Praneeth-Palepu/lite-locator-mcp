@@ -1,0 +1,11 @@
+Title: Visitor explores the online bank before signing up
+1. Open the bank home page
+2. Make sure the Customer Login box is shown
+3. Type john in the username and demo in the password
+4. Click Log In
+5. Make sure an error is shown instead of an account overview
+6. Click Forgot login info
+7. Make sure the page says Customer Lookup
+8. Click Register
+9. Make sure the page says Signing up is easy
+10. Go to the home page and make sure the ATM Services are listed
