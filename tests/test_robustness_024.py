@@ -72,7 +72,7 @@ def test_missing_value_is_read_from_the_case_or_the_step_fails(page, site):
              {"step": "Type the password", "op": "type", "target": "Password"}]
     case = "Type the username standard_user\nType the password secret_sauce"
     r, res, llm = go(page, site, "saucelogin.html", steps, case=case,
-                     fill={"1": "standard_user", "2": "invented_guess"})
+                     fill={"1": "standard_user", "2": "invented_guess"}, restart=False)
     vals = [s.get("value") for s in res.steps[1:]]
     assert vals == ["standard_user", None], vals           # a value the case never states is not accepted
     assert res.plan_issues and res.plan_issues[1]["reason"] == "no value in the test case"
