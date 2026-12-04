@@ -1035,9 +1035,14 @@ class TestRunner:
         if op == "select" and not self._has_fit(page, s, op):    # "select 12 as month" in a plain text field
             op, action = "type", "fill"
         hit, who = self.pick(page, s, op)
-        for _ in range(3):      # the page may still be rendering (after back / navigation): look again
+        for n in range(3):      # the page may still be rendering (after back / navigation): look again
             if hit:
                 break
+            if n == 0:      # a list or table filled by a request that is still running (a cart's rows): let it finish
+                try:
+                    page.wait_for_load_state("networkidle", timeout=5000)
+                except Exception:  # noqa: S110 - a page that never goes idle: the fixed waits below still apply
+                    pass
             page.wait_for_timeout(1500)
             hit, who = self.pick(page, s, op)
         for _ in range(2):      # still nothing: the element is behind a dialog, menu or another page; open it first
@@ -2505,6 +2510,8 @@ class TestRunner:
                 # clicks was probably the wrong element. Find it, go back to before it and take another element.
                 # (a back / open / key press clears the list: clicks before it can not be undone with back)
                 c = self._culprit(page, s, [n for n in navs[-self.BACK_DEPTH:] if miss or n.get("quiet")])
+                if c is not None and 0 <= c.get("log", -1) < len(log) and log[c["log"]].get("named"):
+                    c = None        # that click took the element its own text names ("Cart" for "Go to the cart"): not it
                 if c is not None:
                     bt -= 1
                 if c is not None and not self._undo(page, c["url"]):
