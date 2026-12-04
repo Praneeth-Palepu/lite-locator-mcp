@@ -208,3 +208,31 @@ def test_a_field_that_is_not_empty_is_checked_for_any_value(page, site):
     ok2, _, _ = r._verify_state(page, {"step": "Check the First name field is not empty", "target": "First name field", "op": "verify_value"},
                                 "not empty", lines)
     assert not ok2
+
+
+def test_the_repair_is_told_what_the_runner_changed_in_what_it_wrote(page, site):
+    """The repair writes a check that the field is not empty with a value; the runner's rules change it. The next
+    attempt (and the restart) must be told "you wrote X, the runner ran Y"."""
+    r = TestRunner(lambda p: "0", wait=1, settle=0.8, validate=False, backtrack=0)
+    text = json.dumps({"steps": [{"step": "Make sure the date field is empty", "op": "verify_value",
+                                  "target": "date field", "value": "12/15/2026"}]})
+    got = r._steps_from(text, "Make sure the date field is empty", numbered=False)
+    assert got[0]["value"] == "" and "you wrote verify_value" in got[0]["_wrote"] and "'12/15/2026'" in got[0]["_wrote"]
+    assert "the runner ran verify_value" in got[0]["_wrote"] and "value=''" in got[0]["_wrote"]
+
+
+def test_a_replan_records_the_change_and_the_next_prompt_carries_it(page, site):
+    seen = []
+
+    def llm(prompt):
+        seen.append(prompt)
+        return json.dumps({"diagnosis": "x", "decision": "steps", "steps": [
+            {"step": "Make sure the field is empty", "op": "verify_value", "target": "First name field", "value": "abc"}]})
+    r = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0)
+    page.goto(f"{site}/form.html")
+    steps = [{"step": "Make sure the field is empty", "op": "verify_value", "target": "First name field", "value": "abc"}]
+    r._replan(page, "Make sure the field is empty", steps, 0, [], "'abc' is not shown")
+    assert any(e.startswith("runner changed a repair step") for e in r.events)
+    assert "the runner changed a step" in r._attempts[-1]
+    r._replan(page, "Make sure the field is empty", steps, 0, [], "'' is not shown")
+    assert "the runner changed a step" in seen[-1]

@@ -554,6 +554,7 @@ class TestRunner:
             elif not s.get("step"):
                 s["step"] = " ".join(str(x) for x in (s.get("op"), s.get("target"), s.get("value")) if x)
         saved = {str(x.get("value")) for x in steps if x.get("op") == "save"}      # variables the plan creates
+        wrote = [(s.get("op"), s.get("target"), s.get("value")) for s in steps]     # what the model wrote, as it wrote it
         for s in steps:     # values must come from the test case: repair copies the model garbled
             if isinstance(s.get("value"), (int, float)) and not isinstance(s.get("value"), bool):
                 s["value"] = str(s["value"])        # {"op": "verify_count", "value": 3}
@@ -609,6 +610,11 @@ class TestRunner:
             if (s.get("op") == "verify_text" and isinstance(w, str) and not VAR.search(w) and not s.get("invented")
                     and re.sub(r"\s+", " ", w).strip().lower() not in re.sub(r"\s+", " ", case + " " + text).lower()):
                 s["invented"] = "text"      # a text the test case never mentions: the planner's guess, not an expectation
+        for s, w in zip(steps, wrote):      # what the runner changed in it: the next attempt must know, or it writes it again
+            now = (s.get("op"), s.get("target"), s.get("value"))
+            if now != w and not (w[2] is None and now[2] is not None and now[:2] == w[:2]):
+                s["_wrote"] = (f"you wrote {w[0]} target={w[1]!r} value={w[2]!r}; the runner ran {now[0]} "
+                               f"target={now[1]!r} value={now[2]!r}")
         verbs = {"click": "Click", "type": "Type in", "select": "Select in", "check": "Check", "uncheck": "Uncheck",
                  "verify_value": "Check the value of"}
         shared = {t for t in (s.get("step") for s in steps) if sum(x.get("step") == t for x in steps) > 1}
@@ -1941,6 +1947,9 @@ class TestRunner:
             code = " ".join(x.get("code") or [])[:160]
             out.append(f"{n}. {'OK' if x['ok'] else 'FAILED'} {x.get('step')!r} [{x.get('op')}]"
                        + (f" -> {code}" if code else "")
+                       + (" [its element's own text does not name the step]"
+                          if x["ok"] and x.get("op") in ("click", "hover") and x.get("locator") and x.get("named") is False
+                          else "")
                        + f" (chosen by {x.get('chosen_by')}) {str(x.get('info'))[:140]!r}")
         return "\n".join(out)[-3000:] or "nothing yet"
 
@@ -1997,6 +2006,9 @@ class TestRunner:
         except Exception:  # noqa: S110 - no frame information: the rest still helps
             pass
         extra += self._fields_now(page)
+        if s.get("_wrote"):
+            extra += (f"The runner changed what the planner wrote for the failed step: {s['_wrote']}. Write the step so "
+                      "that it is not changed (a state or value the runner rules would rewrite needs the words it expects).\n")
         if self.last_change:
             extra += "What the last action changed on the page:\n" + self.last_change[:600] + "\n"
         if self.dialogs:
@@ -2060,6 +2072,10 @@ class TestRunner:
             pass
         new = self._steps_from(text, case, numbered=False)[: max(1, len(steps) - k) + 3]
         self._attempts[-1] += "; wrote: " + (" | ".join(str(x.get("step") or x.get("op"))[:50] for x in new[:3]) or "nothing")
+        for x in new:
+            if x.get("_wrote"):     # the repair was changed on the way in: say so, in this attempt's record
+                self._attempts[-1] += f"; the runner changed a step ({x['_wrote'][:200]}): write it so that it stays as meant"
+                self.events.append(f"runner changed a repair step: {x['_wrote'][:260]}")
         keep = []
         for x in new:       # "the same optional click, again and again" is padding, not a repair
             if keep and x.get("optional") and (x.get("op"), x.get("target"), x.get("value")) == \
@@ -2076,7 +2092,9 @@ class TestRunner:
         # a rewrite that starts again from the top (open the site, add the hammer again) would repeat what is done
         # typing the same value again is harmless (a page may have cleared the field) and is kept; a repeated click or open is not
         while new and (new[0].get("op") == "open" or (key(new[0]) in done_keys and new[0].get("op") not in ("type", "fill"))):
-            new.pop(0)
+            dropped = new.pop(0)
+            self._attempts[-1] += f"; the runner dropped your step {str(dropped.get('step'))[:60]!r} (already done)"
+            self.events.append(f"runner dropped a repair step as already done: {str(dropped.get('step'))[:80]!r}")
         old = str(s.get("value"))
         # an expected value the case states is locked; a descriptive phrase ("a price and") is a fragment of the sentence
         # the planner mistook for a value, and may be corrected
@@ -2478,7 +2496,7 @@ class TestRunner:
             code = " ".join(x.get("code") or [])[:110]
             rows.append(f"{n}. {'OK' if x['ok'] or x.get('healed') else 'FAILED'} {x.get('step')!r}"
                         + (f" -> {code}" if code else "") + ("" if x["ok"] else f" ({str(x.get('info'))[:110]})"))
-        notes = [e for e in res.events if e.startswith(("diagnosis:", "wrong element:", "skipped"))]
+        notes = [e for e in res.events if e.startswith(("diagnosis:", "wrong element:", "skipped", "runner changed", "runner dropped"))]
         return ("\n\nA first attempt at this test case, in a browser, failed. What it did, and what it learned:\n"
                 + "\n".join(rows)[-2200:] + "\n" + "\n".join(f"- {e[:230]}" for e in notes[-6:])
                 + "\nThe browser is now new and empty again (nothing added, nobody logged in). Write the COMPLETE list of "
