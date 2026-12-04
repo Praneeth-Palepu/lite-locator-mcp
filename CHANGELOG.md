@@ -20,7 +20,17 @@ This release makes that loop general (it knows nothing about any site) instead o
   fails with the reason and how many such elements the page has; it no longer counts some other repeated group. A text
   check that is only satisfied by a message that already faded is written as a comment in the script, not as an assertion
   that fails on replay.
-Checked: 4 new offline tests (tests/test_framework_026.py) and the existing suite; see ci/reports/0.3.0.md.
+- **Wrong-element protection.** The runner will not auto-pick an element whose own text does not name the step; the
+  model chooses. A repair can blame an earlier step that passed on the wrong element, and that element is banned.
+- **Restart fallback.** When a run still fails, it restarts from step 1 in a fresh browser with the full diagnosis
+  (steps, wrong elements, what the runner changed or dropped), once. A healed run is replayed to check its script.
+- **"You wrote X, the runner ran Y"** is shown to the model. Rules no longer rewrite checks from the expected text.
+- **Smaller general fixes:** label-to-input, count groups chosen by meaning, same-page anchors count as an effect,
+  vanished elements are chosen again, hidden twins get `.first()` in the exported script.
+**Honest results (Haiku planner, not the gold set only):** fresh short and medium flows 0.3.0 passes 4/6, 3/4, 3/3 and
+6/6 blind against 0.2.5 at 1/6, 2/4, 0/3 and 3/6. Long complex flows on new sites are about 1 in 5: treat them as
+assisted. The SauceDemo and Selenium flows were the tuning set.
+Checked: offline tests (tests/test_framework_026.py, tests/test_wrongelement_026.py) and the existing suite; see ci/reports/0.3.0.md.
 
 ## 0.2.5 (2026-12-02)
 **Why:** longer cases (30 steps with exact-value checks) and a small planner model exposed failures that the 0.2.4
