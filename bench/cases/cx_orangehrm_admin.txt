@@ -1,0 +1,16 @@
+Title: Admin searches employees and users, then logs out
+Steps | Expected result
+1. Open https://opensource-demo.orangehrmlive.com/ | The Login page is shown
+2. Type Admin as the username and admin123 as the password | -
+3. Click Login | The Dashboard is shown
+4. Click PIM in the left menu | The Employee List page is shown
+5. Type Linda in the Employee Name filter and choose the first suggestion | -
+6. Click Search | At least 1 record is found
+7. Click Reset | The Employee Name filter is empty
+8. Click Admin in the left menu | The System Users page is shown
+9. Type Admin in the Username filter | -
+10. Click Search | The list shows a record with the username Admin
+11. Click Reset | The Username filter is empty
+12. Click Leave in the left menu | The Leave List page is shown
+13. Click the user menu in the top right and click Logout | The Login page is shown
+14. Make sure the Login button is shown | -

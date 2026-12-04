@@ -1,0 +1,18 @@
+Title: Analyst explores a data table
+1. Open https://datatables.net/examples/basic_init/zero_configuration.html
+2. Make sure the table shows 10 rows
+3. Make sure the page says Showing 1 to 10 of 57 entries
+4. Type Tokyo in the search box
+5. Make sure the page says Showing 1 to 5 of 5 entries
+6. Make sure the table shows 5 rows
+7. Clear the search box
+8. Click the Salary column header to sort it
+9. Make sure the first row shows Salary $86,000
+10. Click the Salary column header again to sort descending
+11. Make sure the first row is Angelica Ramos
+12. Choose 25 entries in the entries dropdown
+13. Make sure the table shows 25 rows
+14. Click the Next page button
+15. Make sure the page says Showing 26 to 50 of 57 entries
+16. Click the Previous page button
+17. Make sure the page says Showing 1 to 25 of 57 entries

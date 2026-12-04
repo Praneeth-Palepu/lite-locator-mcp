@@ -1,0 +1,23 @@
+Title: Registered customer buys two tools and pays on delivery
+1. Open https://practicesoftwaretesting.com/auth/login
+2. Type customer@practicesoftwaretesting.com as the email and welcome01 as the password
+3. Click Login
+4. Make sure the page says My account
+5. Click the Home link
+6. Search for pliers
+7. Make sure the results mention Pliers
+8. Open the first product in the results
+9. Click Add to cart
+10. Click the Home link
+11. Search for hammer
+12. Open the first product in the results
+13. Click Add to cart
+14. Open the cart
+15. Make sure the cart has two products
+16. Click Proceed to checkout
+17. Click Proceed to checkout again to confirm the signed-in step
+18. Type Test street 1 as the street, Bengaluru as the city, Karnataka as the state, India as the country and 560001 as the postcode
+19. Click Proceed to checkout
+20. Choose Cash on Delivery as the payment method
+21. Click Confirm
+22. Make sure the page says Payment was successful

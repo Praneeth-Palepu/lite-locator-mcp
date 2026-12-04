@@ -1,0 +1,25 @@
+Title: Tester walks through several interactive pages
+1. Open https://the-internet.herokuapp.com/
+2. Click Checkboxes
+3. Tick the first checkbox
+4. Make sure the first checkbox is ticked
+5. Untick the second checkbox
+6. Make sure the second checkbox is not ticked
+7. Go back to the home page
+8. Click Dropdown
+9. Choose Option 2 in the dropdown
+10. Make sure Option 2 is selected
+11. Go back to the home page
+12. Click Add/Remove Elements
+13. Click Add Element 3 times
+14. Make sure 3 Delete buttons are shown
+15. Click the first Delete button
+16. Make sure 2 Delete buttons are shown
+17. Go back to the home page
+18. Click Inputs
+19. Type 42 in the number field
+20. Make sure the number field shows 42
+21. Go back to the home page
+22. Click Key Presses
+23. Press the Tab key
+24. Make sure the page says You entered: TAB

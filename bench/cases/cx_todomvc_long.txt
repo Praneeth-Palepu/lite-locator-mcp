@@ -1,0 +1,25 @@
+Title: User manages a todo list through its whole life
+1. Open https://demo.playwright.dev/todomvc/
+2. Add the todo Buy milk
+3. Add the todo Walk the dog
+4. Add the todo Write the report
+5. Add the todo Call mom
+6. Add the todo Book flights
+7. Make sure the list shows 5 items and the counter says 5 items left
+8. Complete Buy milk
+9. Complete Call mom
+10. Make sure the counter says 3 items left
+11. Click the Active filter
+12. Make sure the list shows 3 items
+13. Make sure Buy milk is not listed
+14. Click the Completed filter
+15. Make sure the list shows 2 items
+16. Click the All filter
+17. Edit Walk the dog and change it to Walk the dog twice
+18. Make sure Walk the dog twice is listed
+19. Delete Book flights
+20. Make sure the counter says 2 items left
+21. Click Clear completed
+22. Make sure the list shows 2 items
+23. Complete all the remaining todos with the toggle all control
+24. Make sure the counter says 0 items left

@@ -1,0 +1,33 @@
+Title: Customer completes a full purchase and logs out
+1. Open https://www.saucedemo.com
+2. Type standard_user as the username and secret_sauce as the password
+3. Click Login
+4. Make sure the Products page is shown with 6 items
+5. Sort the products by Price (low to high)
+6. Make sure the first product is Sauce Labs Onesie
+7. Add the Sauce Labs Onesie to the cart
+8. Add the Sauce Labs Bike Light to the cart
+9. Add the Sauce Labs Backpack to the cart
+10. Make sure the cart badge shows 3
+11. Open the cart
+12. Make sure the cart lists 3 items
+13. Remove the Sauce Labs Bike Light from the cart
+14. Make sure the cart lists 2 items
+15. Click Checkout
+16. Click Continue without filling the form
+17. Make sure the error says First Name is required
+18. Type Asha as the first name
+19. Click Continue
+20. Make sure the error says Last Name is required
+21. Type Rao as the last name
+22. Click Continue
+23. Make sure the error says Postal Code is required
+24. Type 560001 as the postal code
+25. Click Continue
+26. Make sure the overview lists 2 items
+27. Make sure the page shows an item total and a tax line
+28. Click Finish
+29. Make sure the page says Thank you for your order
+30. Click Back Home
+31. Open the menu and click Logout
+32. Make sure the Login button is shown
