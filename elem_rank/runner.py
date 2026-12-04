@@ -419,6 +419,7 @@ class TestRunner:
             a function that receives each event as a dict. Tells where a run was when it stalled."""
         self.replan, self.settle, self.backtrack, self.base_url = replan, settle, backtrack, base_url
         self.restart = restart
+        self._memo = {}
         self.action_timeout, self.validate, self._validating = action_timeout, validate, False
         self.budget, self.progress, self._t0, self.plan_issues = budget, progress, None, []
         self._tried, self._attempts = [], []
@@ -434,6 +435,14 @@ class TestRunner:
 
     # ---------- LLM ----------
     def ask(self, prompt, kind):
+        if kind == "choose" and prompt in self._memo:
+            return self._memo[prompt]       # the same question with the same candidates: the same answer, not another call
+        text = self._ask(prompt, kind)
+        if kind == "choose":
+            self._memo[prompt] = text
+        return text
+
+    def _ask(self, prompt, kind):
         llm = self.planner if kind in ("plan", "replan", "reach") else self.llm     # the thinking model, used rarely
         if hasattr(llm, "invoke"):
             m = llm.invoke(prompt)
@@ -509,10 +518,19 @@ class TestRunner:
         return steps
 
     @staticmethod
+    def _without_value(text, value):
+        """The step's words minus the text it expects: rules that read words like first / last / empty must not read them
+        inside the message the step checks ("Last name is required")."""
+        v = str(value or "").strip()
+        if len(v) < 4 or v.lower() in ("checked", "unchecked"):
+            return text
+        return re.sub(re.escape(v), " ", text, flags=re.I)
+
+    @staticmethod
     def _state_value(s, text, case):
         """The planner copies the control's label ("Checked checkbox", "Username field") into the value of a check that
         means a state: empty, or unchecked. Restore the state the step asks for; leave a quoted or typed value alone."""
-        v, step = s["value"], text or case
+        v, step = s["value"], TestRunner._without_value(text or case, s["value"])
         if v.strip().lower() in (ON | OFF) or re.search(r"[\"“].+?[\"”]", step):
             return v
         if NOT_EMPTY.search(step) and v.strip().lower() != "not empty":
@@ -591,7 +609,8 @@ class TestRunner:
                 else:
                     s["value"] = None       # a control's value is not its name: _complete asks for it, or the step fails
             v = s.get("value")
-            if s.get("op") == "verify_text" and ORDINAL.search(text):     # "the first product is X": position matters
+            if s.get("op") == "verify_text" and ORDINAL.search(self._without_value(text, s.get("value"))):
+                # "the first product is X": position matters (a word of the expected text itself, "Last name is required", is not)
                 s["op"], s["target"] = "verify_value", s.get("target") or text
             url = re.search(r"https?://[^\s\"'|()<>]+", text) or re.search(r"https?://[^\s\"'|()<>]+", case)
             if (s.get("op") in ("verify_value", "verify_text") and isinstance(v, str) and re.search(r"[\d$]", v)
@@ -612,6 +631,8 @@ class TestRunner:
                 s["invented"] = "text"      # a text the test case never mentions: the planner's guess, not an expectation
         for s, w in zip(steps, wrote):      # what the runner changed in it: the next attempt must know, or it writes it again
             now = (s.get("op"), s.get("target"), s.get("value"))
+            if w[0] == "dblclick":
+                w = ("click",) + w[1:]      # renamed on purpose (a double flag is set): not a change
             if now != w and not (w[2] is None and now[2] is not None and now[:2] == w[:2]):
                 s["_wrote"] = (f"you wrote {w[0]} target={w[1]!r} value={w[2]!r}; the runner ran {now[0]} "
                                f"target={now[1]!r} value={now[2]!r}")
@@ -664,6 +685,48 @@ class TestRunner:
             if not same:
                 return None
         return best[2]
+
+    NEAR_JS = """(words) => {
+      document.querySelectorAll('[data-er-near]').forEach(e => e.removeAttribute('data-er-near'));
+      const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const fields = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]),textarea';
+      for (const l of document.querySelectorAll('label,span,p,legend,div')) {
+        const own = [...l.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(' ').trim().toLowerCase()
+          || (l.tagName === 'LABEL' ? l.textContent.trim().toLowerCase() : '');
+        if (!own || own.length > 60 || !words.every(w => own.includes(w))) continue;
+        let f = l.control || null, box = l;
+        for (let i = 0; i < 3 && !f && box; i++, box = box.parentElement) {
+          const c = [...box.querySelectorAll(fields)].filter(vis);
+          if (c.length === 1) f = c[0];
+          else if (c.length > 1) break;
+        }
+        if (f && vis(f)) { f.setAttribute('data-er-near', '1'); return [f.placeholder || '', f.name || '', f.id || '']; }
+      }
+      return null;
+    }"""
+
+    def _near_field(self, page, s, exclude):
+        """A step names a field by its label ("Employee Name filter") but the field has no name of its own (a placeholder
+        only): the input inside the label's own group, when there is exactly one."""
+        words = [w for w in re.findall(r"[a-z]+", (s.get("target") or "").lower())
+                 if w not in KIND_WORDS and w not in ("the", "field", "box", "input", "filter", "text", "textbox", "in")]
+        if not words:
+            return []
+        try:
+            got = page.evaluate(self.NEAR_JS, words)
+        except Exception:
+            return []
+        if not got:
+            return []
+        for q in [x for x in got if x] or [" ".join(words)]:
+            for h in self.loc.find(page, q, max=8, roles=FIT["type"]):
+                try:
+                    if h["locator"] not in exclude and to_locator(page, h).evaluate("e => e.hasAttribute('data-er-near')"):
+                        h["_near"] = True
+                        return [h]
+                except Exception:  # noqa: S112 - a stale candidate
+                    continue
+        return []
 
     @staticmethod
     def _key(s):
@@ -755,6 +818,8 @@ class TestRunner:
                 # the step's words rank other things higher ("Sort the products by price" finds products, not the one sort
                 # list): look among every element that can take this action, however far down the ranking it is
                 hits = [h for h in self.loc.find(page, q, max=8, roles=FIT[op]) if h["locator"] not in exclude]
+            if not hits and op in ("type", "type_keys"):
+                hits = [h for h in self._near_field(page, s, exclude)]
         if op in ("type", "type_keys") and len(hits) > 1 and not re.search(r"header|navbar|site|top|menu", s["step"], re.I):
             chrome = ("header", "banner", "nav", "navigation")      # the page's own field before the site-wide search box
             def top(h):
@@ -775,7 +840,15 @@ class TestRunner:
             if hits and (hits[0].get("element") or {}).get("_ord") and not note:
                 return hits[0], "library"       # the list's nth item, picked by position: no question to ask
         tgt = s.get("target") or ""
-        has = lambda doc, n: _has_name(doc, n) or _has_name(doc, _with_particle(tgt, n))      # noqa: E731
+        def has(doc, n):
+            if _has_name(doc, n) or _has_name(doc, _with_particle(tgt, n)):
+                return True
+            if op in ("type", "type_keys"):    # a field is named by its label, which the description gives as "near: Label"
+                near = re.search(r"near: ([^|]*)", doc)
+                return bool(near and _words(n) in _words(near[1]))
+            return False
+        if hits and hits[0].get("_near") and not note:
+            return hits[0], "library"      # the field inside the group of the label the step names: nothing else to ask
         if names and not note and not any(all(has(h["doc"], n) for n in names) for h in hits):
             # it is not on the page (yet): wait / open something first, don't guess
             return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
@@ -1693,7 +1766,44 @@ class TestRunner:
             lines.append(f"await expect.poll(async () => await {visible}.count()).{matcher}({n});")
         if ok:
             return True, f"{got[0]} found ({rel} {n})", "-"
-        return False, f"found {got[0]}, expected {rel} {n}. {self._census(page)}", "-"
+        extra = ""
+        if not by_state and rel in ("=", "at least", ">=") and not s.get("_asked_group") and not t.lower().startswith("css:"):
+            s["_asked_group"] = True
+            r = self._count_group(page, s, t, rel, n, ok_of, lines)
+            if r is True:
+                return True, f"counted in the group the model chose for {t!r}", "llm"
+            extra = r or ""
+        return False, f"found {got[0]}, expected {rel} {n}. {self._census(page)}{extra}", "-"
+
+    def _count_group(self, page, s, t, rel, n, ok_of, lines):
+        """A count came out wrong: the words may have named the wrong group (page-wide list items for "rows", table
+        headers for "products"). The page's repeated groups are numbered and the model picks the one the step counts, by what
+        the step names, not by its size. True when that group has the number the case expects; else a note, or None."""
+        groups = [g for g in self._groups(page) if g.get("visible")][:8]
+        if len(groups) < 2:
+            return None
+        rows = "\n".join(f"{i}. css: {g['css']} ({g['visible']} visible, {g['where']}, e.g. {g['sample'][:50]!r})"
+                         for i, g in enumerate(groups, 1))
+        m = re.search(r"\d+", self.ask(
+            f"Test step: {s.get('query') or s['step']}\nThe step counts {t!r}. Which repeated group on the page is that? "
+            f"Choose by what the step names, never by how many it has.\n{rows}\n"
+            "Reply with only the number of the group, or 0 if none of them is what the step counts.", "choose"))
+        k = int(m[0]) if m else 0
+        if not 0 < k <= len(groups):
+            return None
+        g = groups[k - 1]
+        c = page.locator(g["css"]).filter(visible=True).count()
+        if not ok_of(c):
+            return f" (the group {g['css']} has {c})"
+        visible = f"page.locator({_q(g['css'])}).filter({{ visible: true }})"
+        lines.append(f"// group for {t!r}: {g['css']} ({g['where']}, e.g. {g['sample'][:30]!r})")
+        lines.append(f"await expect({visible}).toHaveCount({n});" if rel == "=" else
+                     f"await expect.poll(async () => await {visible}.count()).toBeGreaterThanOrEqual({n});")
+        try:
+            s["_group"] = dict(css=g["css"], doc=self._group_doc(g), phrase=t)
+        except Exception:  # noqa: S110 - the group is still counted; it is only not remembered
+            pass
+        return True
 
     GROUPS_JS = """() => {
       const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
@@ -2455,7 +2565,8 @@ class TestRunner:
         browser = getattr(page.context, "browser", None)
         if not res.passed and self.restart and not self._validating and browser and not self._over() \
                 and (res.steps or [{}])[0].get("op") == "open" \
-                and not any(e.startswith("decided: the page does not do") for e in res.events[-3:]):
+                and not (any(e.startswith("decided: the page does not do") for e in res.events[-3:])
+                         and sum(e.startswith(("replan:", "backtrack:", "unblocked")) for e in res.events) < 2):
             # (a case that starts on a page it was given cannot be started again in an empty browser)
             # (a run that ended because the planner judged the page itself wrong would only fail again)
             res = self._restart(browser, case, res)
@@ -2534,7 +2645,7 @@ class TestRunner:
     def _run_once(self, page, case, steps=None):
         self.usage, self.last_change, self.dialogs = {}, "", []
         self.vars, self._declared, self._case = {}, set(), case
-        self._tried, self._attempts = [], []
+        self._tried, self._attempts, self._memo = [], [], {}
         self._banned = self._banned if self._validating else []     # a validation run keeps what the first run learned
         self.events, self.assumed, self.case_text = [], [], case
         steps = list(steps or self.plan(case))

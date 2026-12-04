@@ -236,3 +236,48 @@ def test_a_replan_records_the_change_and_the_next_prompt_carries_it(page, site):
     assert "the runner changed a step" in r._attempts[-1]
     r._replan(page, "Make sure the field is empty", steps, 0, [], "'' is not shown")
     assert "the runner changed a step" in seen[-1]
+
+
+def test_a_field_named_by_its_label_but_without_a_name_of_its_own_is_found(page, site):
+    r = TestRunner(lambda p: "0", wait=1, settle=0.8, validate=False, backtrack=0)
+    page.goto(f"{site}/typeahead.html")
+    hit, who = r.pick(page, {"step": "Type Linda in the Employee Name filter", "op": "type",
+                             "target": "Employee Name filter", "value": "Linda"}, "type")
+    assert hit and "Type for hints" in hit["doc"]
+
+
+def test_rules_that_read_first_last_empty_ignore_the_expected_text():
+    r = TestRunner(lambda p: "0", wait=1, settle=0.8, validate=False, backtrack=0)
+    got = r._steps_from(json.dumps({"steps": [{"step": "Verify the error Last name is required is shown",
+                                               "op": "verify_text", "value": "Last name is required"}]}),
+                        "Verify the error Last name is required is shown")
+    assert got[0]["op"] == "verify_text"
+    assert TestRunner._without_value("the Last name is required message", "Last name is required").strip() == "the   message"
+
+
+def test_the_same_element_question_is_asked_once(page, site):
+    calls = []
+
+    def llm(p):
+        calls.append(p)
+        return "1"
+    r = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0)
+    assert r.ask("Test step: x\nCandidates 1. a", "choose") == "1" and r.ask("Test step: x\nCandidates 1. a", "choose") == "1"
+    assert len(calls) == 1 and r.usage["choose"]["calls"] == 1
+
+
+def test_a_count_that_found_the_wrong_group_lets_the_model_pick_the_group(page, site):
+    page.set_content("<nav><ul><li>a</li><li>b</li><li>c</li></ul></nav><table><tbody><tr><td>x</td></tr><tr><td>y</td></tr>"
+                     "</tbody></table><footer><p>f</p><p>g</p></footer>")
+    seen = []
+
+    def llm(p):
+        seen.append(p)
+        for line in p.splitlines():
+            if line[:1].isdigit() and "tr" in line.split("(")[0]:
+                return line.split(".")[0]
+        return "0"
+    r = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0)
+    ok, info, who = r._op_verify_count(page, {"step": "Make sure the table lists 2 entries", "target": "zorblax", "op": "verify_count"},
+                                       "2", [])
+    assert ok and who == "llm" and seen and "never by how many it has" in seen[0]
