@@ -1,0 +1,8 @@
+Title: Learner opens the React quick start
+1. Open https://react.dev/
+2. Click Learn in the top bar
+3. Make sure the page says Quick Start
+4. Click Quick Start
+5. Make sure the page says Creating and nesting components
+6. Click Reference in the top bar
+7. Make sure the page says React Reference Overview

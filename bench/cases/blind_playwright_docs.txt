@@ -1,0 +1,8 @@
+Title: Reader finds the docs and searches for locators
+1. Open https://playwright.dev/
+2. Click Docs in the top bar
+3. Make sure the page says Installation
+4. Click Writing tests in the sidebar
+5. Make sure the page says Writing tests
+6. Search the docs for locators
+7. Make sure the results mention Locators

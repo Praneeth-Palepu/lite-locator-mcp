@@ -1,0 +1,9 @@
+Title: Guest contacts the hotel
+1. Open https://automationintesting.online/
+2. Click Submit in the contact form without filling it in
+3. Make sure an error says the name may not be blank
+4. Type Asha Rao as the name and asha.rao@example.com as the email
+5. Type 01234567890 as the phone and Room question as the subject
+6. Type I would like to ask about the double room availability in May as the message
+7. Click Submit
+8. Make sure the page says Thanks for getting in touch Asha Rao

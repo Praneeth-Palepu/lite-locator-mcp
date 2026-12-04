@@ -1,0 +1,11 @@
+Title: Shopper searches for a hammer and checks the cart
+1. Open https://practicesoftwaretesting.com/
+2. Search for hammer
+3. Make sure the results mention Hammer
+4. Open the first product in the results
+5. Make sure the page shows a price
+6. Click Add to cart
+7. Open the cart
+8. Make sure the cart has one product
+9. Remove the product from the cart
+10. Make sure the cart is empty

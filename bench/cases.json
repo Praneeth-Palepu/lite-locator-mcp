@@ -35,5 +35,11 @@
  "clean_hn_login": "https://news.ycombinator.com/login",
  "clean_python_dl": "https://www.python.org/downloads/",
  "clean_jqueryui_accordion": "https://jqueryui.com/accordion/",
- "clean_wdu_controls": "https://webdriveruniversity.com/Dropdown-Checkboxes-RadioButtons/index.html"
+ "clean_wdu_controls": "https://webdriveruniversity.com/Dropdown-Checkboxes-RadioButtons/index.html",
+ "blind_toolshop": "https://practicesoftwaretesting.com/",
+ "blind_playwright_docs": "https://playwright.dev/",
+ "blind_govuk_search": "https://www.gov.uk/",
+ "blind_openlibrary": "https://openlibrary.org/",
+ "blind_booker_contact": "https://automationintesting.online/",
+ "blind_react_learn": "https://react.dev/"
 }

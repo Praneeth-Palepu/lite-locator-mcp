@@ -1,0 +1,9 @@
+Title: Citizen searches GOV.UK for passport information
+1. Open https://www.gov.uk/
+2. Accept the additional cookies
+3. Search for passport
+4. Make sure the results mention passport
+5. Open the first result
+6. Make sure the page has a main heading
+7. Go back to the results
+8. Make sure the results are shown again

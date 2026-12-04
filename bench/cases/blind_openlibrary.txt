@@ -1,0 +1,8 @@
+Title: Reader looks up a book on Open Library
+1. Open https://openlibrary.org/
+2. Search for Dune
+3. Make sure the results list at least 1 book
+4. Open the first book
+5. Make sure the page mentions Dune
+6. Go back to the results
+7. Make sure the results list at least 1 book
