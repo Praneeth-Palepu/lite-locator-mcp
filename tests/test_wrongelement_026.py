@@ -137,3 +137,14 @@ def test_optional_repeats_of_the_same_step_are_collapsed(page, site):
     steps = [{"step": "Remove it", "op": "click", "target": "Remove link"}]
     new = r._replan(page, "Remove it", steps, 0, [], "no matching element")
     assert [x["op"] for x in new] == ["click"]
+
+
+def test_a_link_with_a_hidden_twin_is_exported_with_first(page, site):
+    """At another window size the twin is shown and the script would break on "resolved to 2 elements"."""
+    r = TestRunner(lambda p: "0", wait=1, settle=0.8, validate=False, backtrack=0)
+    page.goto(f"{site}/twin.html")
+    h = next(h for h in r.loc.find(page, "Read", max=8) if h["doc"].startswith("[link] Read"))
+    js, _ = r.code_loc(page, h, "Click Read")
+    assert js.endswith(".first()") and js.startswith("page.getByRole(")
+    h2 = next(h for h in r.loc.find(page, "Other", max=8) if "Other" in h["doc"])
+    assert not r.code_loc(page, h2, "Click Other")[0].endswith(".first()")

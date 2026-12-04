@@ -45,6 +45,7 @@ def replay(spec, cwd):
     shutil.copy(spec, f)
     r = subprocess.run(["npx", "playwright", "test", str(f), "--reporter=line"], cwd=cwd, capture_output=True,
                        text=True, timeout=300)
+    Path(spec).with_suffix(".replay.txt").write_text((r.stdout + r.stderr)[-4000:])      # why a replay failed
     return r.returncode == 0
 
 

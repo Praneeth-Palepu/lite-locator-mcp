@@ -812,6 +812,16 @@ class TestRunner:
             gone = loc.count() == 0
         except Exception:
             gone = False
+        e = hit.get("element") or {}
+        if not gone and js.startswith("page.getByRole(") and e.get("role") and e.get("name") and not e.get("frame"):
+            try:    # a twin that is hidden now (a collapsed "more" menu, a mobile copy) is shown at another window size, and
+                # the script would then break on "resolved to 2 elements": the first of them is the one used here
+                twins = page.get_by_role(e["role"], name=e["name"].strip(), exact="exact: true" in js,
+                                         include_hidden=True).count()
+                if twins > 1 and loc.count() == 1:
+                    js += ".first()"
+            except Exception:  # noqa: S110 - the plain locator stays
+                pass
         if gone:      # the exact name Playwright computes differs (icon glyphs, hidden text): loosen, then the css path
             alt = self._loosen(page, hit)
             if alt:
