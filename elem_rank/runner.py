@@ -2454,7 +2454,9 @@ class TestRunner:
         res = self._run_once(page, case, steps)
         browser = getattr(page.context, "browser", None)
         if not res.passed and self.restart and not self._validating and browser and not self._over() \
+                and (res.steps or [{}])[0].get("op") == "open" \
                 and not any(e.startswith("decided: the page does not do") for e in res.events[-3:]):
+            # (a case that starts on a page it was given cannot be started again in an empty browser)
             # (a run that ended because the planner judged the page itself wrong would only fail again)
             res = self._restart(browser, case, res)
         if not (self.validate and not self._validating and res.passed and res.healed and browser):
@@ -2592,8 +2594,6 @@ class TestRunner:
                 # clicks was probably the wrong element. Find it, go back to before it and take another element.
                 # (a back / open / key press clears the list: clicks before it can not be undone with back)
                 c = self._culprit(page, s, [n for n in navs[-self.BACK_DEPTH:] if miss or n.get("quiet")])
-                if c is not None and 0 <= c.get("log", -1) < len(log) and log[c["log"]].get("named"):
-                    c = None        # that click took the element its own text names ("Cart" for "Go to the cart"): not it
                 if c is not None:
                     bt -= 1
                 if c is not None and not self._undo(page, c["url"]):
