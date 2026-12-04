@@ -327,6 +327,8 @@ def _respan(v, text):
         for j in range(i + 1, min(len(words), i + 12) + 1):
             cand = " ".join(words[i:j]).strip(".,;:")
             r = difflib.SequenceMatcher(None, cand.lower(), v.lower()).ratio()
+            if set(re.findall(r"\d+", v)) - set(re.findall(r"\d+", cand)) or len(cand) < 0.85 * len(v):
+                continue        # a shorter piece that loses a number ("radio 2" -> "Radio") is a different value, not a repair
             if r > score:
                 best, score = cand, r
     return best if score >= 0.75 else v
@@ -2228,7 +2230,10 @@ class TestRunner:
             done_keys = {d for d in done_keys if f"{d[0]}|{d[1]}" != culprit["key"]}
         # a rewrite that starts again from the top (open the site, add the hammer again) would repeat what is done
         # typing the same value again is harmless (a page may have cleared the field) and is kept; a repeated click or open is not
-        while new and (new[0].get("op") == "open" or (key(new[0]) in done_keys and new[0].get("op") not in ("type", "fill"))):
+        later = {(x.get("op"), str(x.get("target")).lower()) for x in steps[k:]}      # what the case itself still asks for
+        # (a click the case asks for again, "click the Salary header again", is not a repeat of work that is done)
+        while new and (new[0].get("op") == "open" or (key(new[0]) in done_keys and new[0].get("op") not in ("type", "fill")
+                                                      and (new[0].get("op"), str(new[0].get("target")).lower()) not in later)):
             dropped = new.pop(0)
             self._attempts[-1] += f"; the runner dropped your step {str(dropped.get('step'))[:60]!r} (already done)"
             self.events.append(f"runner dropped a repair step as already done: {str(dropped.get('step'))[:80]!r}")
@@ -2550,6 +2555,13 @@ class TestRunner:
                 return (r[0], r[1], who) if r else (False, "element not found", who)
             js, lv = self.code_loc(page, hit, s["step"])
             is_input = lv.evaluate("e => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName)")
+            if not is_input and attempt == 0 and re.search(r"field|filter|input|textbox|text box|box\b",
+                                                           f"{s.get('target')} {s['step']}", re.I):
+                near = self._near_field(page, s, [])      # "the Employee Name filter is empty": the input, not its label
+                if near:
+                    hit = near[0]
+                    js, lv = self.code_loc(page, hit, s["step"])
+                    is_input = lv.evaluate("e => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName)")
             kind = lv.evaluate("e => e.type") if is_input else ""
             if kind in ("radio", "checkbox"):
                 r = self._choice_check(page, v, lines)

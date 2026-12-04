@@ -52,5 +52,7 @@
  "cx_books_long": "https://books.toscrape.com",
  "cx2_govuk_filters": "https://www.gov.uk/search/all?keywords=passport",
  "cx2_wikipedia_article": "https://en.wikipedia.org/wiki/Alan_Turing",
- "cx2_testpages_form": "https://testpages.eviltester.com/styled/basic-html-form-test.html"
+ "cx2_testpages_form": "https://testpages.eviltester.com/styled/basic-html-form-test.html",
+ "cx3_apg_accordion": "https://www.w3.org/WAI/ARIA/apg/patterns/accordion/examples/accordion/",
+ "cx3_jqueryui_widgets": "https://jqueryui.com/dialog/"
 }

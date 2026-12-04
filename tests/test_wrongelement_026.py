@@ -322,3 +322,43 @@ def test_an_element_that_vanished_while_the_page_replaced_its_content_is_chosen_
     ok, info, who = r._exec(page, {"step": "Open the first product in the results", "op": "click",
                                    "target": "Claw hammer link", "query": "Open the first product in the results"}, [])
     assert len(calls) >= 2 and ok, (calls, ok, info)
+
+
+def test_a_click_the_case_asks_for_again_is_not_dropped_as_a_repeat(page, site):
+    def llm(prompt):
+        return json.dumps({"diagnosis": "x", "decision": "steps", "steps": [
+            {"step": "Click Add to cart again", "op": "click", "target": "Add to cart"},
+            {"step": "Check", "op": "verify_text", "value": "Items in cart: 2"}]})
+    r = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0)
+    page.goto(f"{site}/shopwrong.html")
+    steps = [{"step": "Click Add to cart", "op": "click", "target": "Add to cart"},
+             {"step": "Check", "op": "verify_text", "value": "Items in cart: 1"},
+             {"step": "Click Add to cart again", "op": "click", "target": "Add to cart"},
+             {"step": "Check", "op": "verify_text", "value": "Items in cart: 2"}]
+    new = r._replan(page, "Click Add to cart\nCheck\nClick Add to cart again\nCheck", steps, 2, [
+        dict(step="Click Add to cart", op="click", ok=True, info="", chosen_by="x", code=[]),
+        dict(step="Check", op="verify_text", ok=True, info="", chosen_by="x", code=[]),
+        dict(step="Click Add to cart again", op="click", ok=False, info="no matching element", chosen_by="-", code=[])],
+        "no matching element")
+    assert new and new[0]["op"] == "click"
+
+
+def test_a_check_on_a_field_by_its_label_reads_the_input_not_the_label(page, site):
+    r = TestRunner(lambda p: "1", wait=1, settle=0.8, validate=False, backtrack=0)
+    page.goto(f"{site}/typeahead.html")
+    page.locator("input").fill("Linda")
+    lines = []
+    ok, info, _ = r._verify_value(page, {"step": "Verify the Employee Name filter shows Linda", "op": "verify_value",
+                                         "target": "Employee Name filter"}, "Linda", lines)
+    assert ok, info
+    page.locator("input").fill("")
+    ok2, info2, _ = r._verify_value(page, {"step": "Verify the Employee Name filter is empty", "op": "verify_value",
+                                           "target": "Employee Name filter"}, "", [])
+    assert ok2, info2
+
+
+def test_a_value_is_not_shortened_to_a_piece_that_loses_its_number():
+    from elem_rank.runner import _respan
+    assert _respan("radio 2", "Choose Radio Item 2 and tick Checkbox Item 1") == "radio 2"
+    assert _respan("$28. 30", "the total is $28.30 today") == "$28.30"
+    assert _respan("Slip Joint P's", "add Slip Joint Pliers to the cart").startswith("Slip Joint")

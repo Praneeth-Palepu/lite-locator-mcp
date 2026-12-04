@@ -1,0 +1,18 @@
+Title: Visitor works the dialog form and the tabs widget
+1. Open https://jqueryui.com/dialog/#modal-form
+2. In the demo, click Create new user
+3. Make sure the dialog Create new user is shown
+4. Click Create an account without filling the form
+5. Make sure an error says the length must be between 3 and 16
+6. Type Asha in the Name field
+7. Type asha.rao@example.com in the Email field
+8. Type secret1 in the Password field
+9. Click Create an account
+10. Make sure the table of existing users lists Asha
+11. Make sure the dialog is closed
+12. Click Tabs in the sidebar
+13. Make sure the page says Tabs
+14. In the demo, click the tab Proin dolor
+15. Make sure the text Morbi tincidunt is shown
+16. Click the tab Aenean lacinia
+17. Make sure the text Mauris eleifend is shown

@@ -1,0 +1,17 @@
+Title: Applicant fills the sectioned form in an accessible accordion
+1. Open https://www.w3.org/WAI/ARIA/apg/patterns/accordion/examples/accordion/
+2. Make sure the Personal Information section is open
+3. Type Asha Rao in the Name field
+4. Type asha.rao@example.com in the Email field
+5. Type 9876543210 in the Phone field
+6. Click the Billing Address header
+7. Make sure the Billing Address section is open
+8. Type 12 Main Street in the Address 1 field of the billing address
+9. Type Pune in the City field of the billing address
+10. Type 411001 in the Zip Code field of the billing address
+11. Click the Shipping Address header
+12. Make sure the Shipping Address section is open
+13. Type 7 Park Road in the Address 1 field of the shipping address
+14. Click the Personal Information header
+15. Make sure the Name field holds Asha Rao
+16. Make sure the Email field holds asha.rao@example.com
