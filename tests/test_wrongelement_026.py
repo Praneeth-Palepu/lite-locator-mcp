@@ -189,3 +189,22 @@ def test_no_restart_when_the_planner_judged_the_page_itself_wrong(page, site):
     r = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0)
     res = r.run(page, "Open the shop\nCheck the cart shows Items in cart: 9")
     assert not res.passed and len(seen) == 1 and not any(e.startswith("restart:") for e in res.events)
+
+
+def test_a_field_that_is_not_empty_is_checked_for_any_value(page, site):
+    from elem_rank.runner import NOT_EMPTY, EMPTY_WORDS
+    assert NOT_EMPTY.search("Make sure the date field is not empty") and not NOT_EMPTY.search("Make sure the field is empty")
+    assert EMPTY_WORDS.search("Make sure the field is empty")
+    s = {"step": "Make sure the date field is not empty", "op": "verify_value", "target": "date field", "value": "x"}
+    assert TestRunner._state_value(s, s["step"], s["step"]) == "not empty"
+    page.goto(f"{site}/form.html")
+    r = TestRunner(lambda p: "1", wait=1, settle=0.8, validate=False, backtrack=0)
+    page.locator("#f").fill("hello")
+    lines = []
+    ok, info, _ = r._verify_state(page, {"step": "Check the First name field is not empty", "target": "First name field", "op": "verify_value"},
+                                  "not empty", lines)
+    assert ok and "not.toHaveValue" in lines[-1]
+    page.locator("#f").fill("")
+    ok2, _, _ = r._verify_state(page, {"step": "Check the First name field is not empty", "target": "First name field", "op": "verify_value"},
+                                "not empty", lines)
+    assert not ok2

@@ -299,6 +299,8 @@ def _q(s):
 ON = {"checked", "ticked", "on", "true", "selected", "yes"}
 OFF = {"unchecked", "unticked", "not checked", "not ticked", "off", "false", "not selected", "no"}
 EMPTY_WORDS = re.compile(r"\b(?:empty|blank|cleared|no (?:text|value)|nothing)\b|\bis not filled\b", re.I)
+NOT_EMPTY = re.compile(r"\b(?:not|isn'?t|is no longer|never)\s+(?:be\s+|been\s+)?(?:empty|blank)\b|\bnon[- ]?(?:empty|blank)\b|"
+                       r"\b(?:has|have|shows?|holds?|contains?)\s+(?:a |some )?(?:value|text)\b|\b(?:is|are|gets?) filled(?: in)?\b", re.I)
 CHECKED_WORDS = re.compile(r"\b(?:is|are|be|being|should be|remains?)\s+(?:checked|ticked)\b", re.I)
 UNCHECKED_WORDS = re.compile(r"\bunchecked\b|\bnot (?:checked|ticked|selected)\b|\bunticked\b|\bdeselected\b", re.I)
 
@@ -492,6 +494,8 @@ class TestRunner:
                 if isinstance(v, str) and v.strip().upper() != "NONE" and (
                         _words(v) in _words(case) or v.strip().lower() in (ON | OFF)):
                     s["value"] = v
+                elif s.get("op") == "verify_value" and NOT_EMPTY.search(step) and not re.search(r"[\"“]", step):
+                    s["value"] = "not empty"        # "the field is not empty": it holds some value, whichever
                 elif s.get("op") == "verify_value" and EMPTY_WORDS.search(step) and not re.search(r"[\"“]", step):
                     s["value"] = ""
                 if s.get("value") is None:
@@ -511,7 +515,9 @@ class TestRunner:
         v, step = s["value"], text or case
         if v.strip().lower() in (ON | OFF) or re.search(r"[\"“].+?[\"”]", step):
             return v
-        if EMPTY_WORDS.search(step) and v.strip():
+        if NOT_EMPTY.search(step) and v.strip().lower() != "not empty":
+            return "not empty"
+        if EMPTY_WORDS.search(step) and v.strip() and not NOT_EMPTY.search(step):
             return ""
         if UNCHECKED_WORDS.search(step) and v.strip().lower() not in OFF:
             return "unchecked"
@@ -2290,6 +2296,16 @@ class TestRunner:
             lines.append(f"await expect({js}){'' if want else '.not'}.toBeChecked();")
             return got, ("is checked" if want else "is not checked") if got else \
                 f"expected {'checked' if want else 'unchecked'}", "-"
+        if st == "not empty":      # the field holds some value, whichever
+            hit, who = self.pick(page, s, "verify")
+            if not hit:
+                return False, "element not found", who
+            js, lv = self.code_loc(page, hit, s["step"])
+            is_input = lv.evaluate("e => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName)")
+            read = (lambda: lv.input_value()) if is_input else (lambda: lv.inner_text())
+            ok = self._until(lambda: bool(read().strip()))
+            lines.append(f"await expect({js}).not.toHaveValue('');" if is_input else f"await expect({js}).not.toBeEmpty();")
+            return ok, "holds a value" if ok else "is empty", who
         w = re.sub(r"[\s_-]+", "", st)
         if w in ("disabled", "enabled", "readonly", "editable") and re.search(w[:4] + r"\w*", re.sub(r"[-_]", "", text), re.I):
             # a control's state ("the Disabled input is disabled"), not text it shows
