@@ -111,12 +111,14 @@ code, and a value mismatch is shown to the LLM before the step fails; values com
 the model's copy of it. Step types: open, click, type, type_keys, select, check, uncheck, press, back, hover, scroll, upload, drag, wait,
 switch_tab, close_tab, save, and the checks verify text / absent / URL / value / count.
 
+Repairs that learn (0.3.0): when a step fails, the planner gets the evidence (steps done with their code, the error, the numbered matching elements, frames, what the last action changed, popups, and what earlier rounds concluded) and picks one of three moves: `retarget` (right step, wrong element: it names the numbered one), `steps` (rewrite the step or add what the case leaves out) or `fail` (the page does not do what the case says). A repaired click that changes nothing counts as failed, wrong elements stay banned, `replan` defaults to 4 per case, and if the run still fails it restarts once from step 1 in a fresh browser with the full diagnosis (`restart=True`). A healed run is replayed to check its script. Checks that cannot be answered honestly ("non-Tokyo rows") fail with the reason instead of counting something else. Measured with a Haiku planner on unseen sites: short and medium flows 4/6, 3/4, 3/3 and 6/6 against 0.2.5 at 1/6, 2/4, 0/3 and 3/6; long complex flows on new sites pass about 1 in 5, so treat them as assisted.
+
 More general on real sites (0.2.4): checked on 8 real sites, with short cases and one strong model (0.2.5 adds the checks for longer cases and small planner models, see CHANGELOG) by replaying every exported script in plain Playwright.
 Bookshop, to-do app, practice site and Python docs passed 12 of 12 runs (0.2.3: 1 of 7); on four unseen sites a data
 table and frames / alerts / windows passed 6 of 6, Spanish docs 2 of 3, and a vague hotel-booking flow 0 of 3 (it fails
 honestly: a planner-guessed expectation the page does not show now fails instead of being skipped). New: `dblclick`,
 checkbox and dropdown state checks, styled / unnamed checkboxes, rich-text editors, framesets, loosened locators when
-icon glyphs change a name. Known limits: English-only word lists, Chromium only, vague multi-page flows.
+icon glyphs change a name. Known limits: English-only word lists, Chromium only, vague multi-page and long complex flows (about 1 in 5 pass on new sites).
 
 Healing and vague cases (0.2.3): the runner heals itself with a budget, not an agent loop. A wrong click that changed the
 page is undone (`backtrack=1`, the last 3 clicks are checkpoints), an element behind a collapsed menu is reached with

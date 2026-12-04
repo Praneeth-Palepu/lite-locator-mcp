@@ -2,6 +2,11 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## 0.3.1 (2026-12-04)
+**Why:** the 0.3.0 package description on PyPI said nothing about 0.3.0. Documentation only, no code change: README now
+describes the repair moves, the restart fallback and the honest 0.3.0 results (long complex flows on new sites about
+1 in 5, so "assisted"), and the known-limits line says so.
+
 ## 0.3.0 (2026-12-02)
 **Why:** 0.2.5's backup made one repair per failed step and could not tell a good repair from one that did nothing or
 acted on the wrong element. A backup that is an agent has to look, reason, act, check the effect and try something else.
