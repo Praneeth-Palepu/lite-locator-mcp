@@ -1,0 +1,8 @@
+Title: Shopper browses touch phones and loads more
+Steps | Expected result
+1. Open https://webscraper.io/test-sites/e-commerce/more | The E-commerce training site page is shown
+2. Click Phones in the side menu | The Phones page is shown
+3. Click Touch | The Phones / Touch page is shown with Nokia 123
+4. Click the Sony Xperia product | The product page opens with a price
+5. Go back to the touch phones list | The Phones / Touch page is shown
+6. Click Home in the side menu | The E-commerce training site page is shown

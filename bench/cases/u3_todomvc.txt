@@ -1,0 +1,10 @@
+Title: User manages a todo list
+Steps | Expected result
+1. Open https://demo.playwright.dev/todomvc/ | The todo app is shown
+2. Type Buy milk in the new todo box and press Enter | Buy milk is listed
+3. Type Walk the dog in the new todo box and press Enter | Walk the dog is listed
+4. Type Pay rent in the new todo box and press Enter | The counter shows 3 items left
+5. Tick the checkbox of Walk the dog | The counter shows 2 items left
+6. Click the Completed filter | Only Walk the dog is listed
+7. Click the Active filter | Buy milk and Pay rent are listed
+8. Click All, then click Clear completed | Walk the dog is no longer listed

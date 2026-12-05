@@ -1,0 +1,12 @@
+Title: User calculates with the slow calculator
+Steps | Expected result
+1. Open https://bonigarcia.dev/selenium-webdriver-java/slow-calculator.html | The Slow calculator page is shown
+2. Click 7 | -
+3. Click + | -
+4. Click 8 | -
+5. Click = | The screen shows 15 after the wait
+6. Click C | The screen is empty
+7. Click 9 | -
+8. Click x | -
+9. Click 6 | -
+10. Click = | The screen shows 54 after the wait

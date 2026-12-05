@@ -1,0 +1,6 @@
+Title: User changes the ajax content by choosing a category
+Steps | Expected result
+1. Open https://testpages.eviltester.com/styled/basic-ajax-test.html | The Ajax test page is shown
+2. Choose Server in the Combo box dropdown | -
+3. Choose Java in the Language dropdown | -
+4. Click the Submit button | The page shows the Java details under Server

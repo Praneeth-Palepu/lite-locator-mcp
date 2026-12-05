@@ -70,6 +70,7 @@ def main():
     ap.add_argument("--pw", default=str(HERE), help="folder with node_modules/@playwright/test, to replay scripts in")
     ap.add_argument("--gap", type=float, default=20)
     ap.add_argument("--compare", nargs=2)
+    ap.add_argument("--segment", action="store_true", help="TestRunner(segment_heal=True)")
     a = ap.parse_args()
     if a.compare:
         return compare(*a.compare)
@@ -95,7 +96,7 @@ def main():
             return r
         with sync_playwright() as p:
             b = p.chromium.launch(headless=True)
-            res = TestRunner(counted, base_url=urls[n]).run(b.new_page(), (HERE / "cases" / f"{n}.txt").read_text())
+            res = TestRunner(counted, base_url=urls[n], segment_heal=a.segment).run(b.new_page(), (HERE / "cases" / f"{n}.txt").read_text())
             b.close()
         spec = out / f"{n}.spec.js"
         spec.write_text(res.spec("bench"))

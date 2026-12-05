@@ -1,0 +1,11 @@
+Title: User works through alert, confirm, prompt and modal dialogs
+Steps | Expected result
+1. Open https://bonigarcia.dev/selenium-webdriver-java/dialog-boxes.html | The Dialog boxes page is shown
+2. Click Launch alert and accept it | -
+3. Click Launch confirm and accept it | The page shows You chose: true
+4. Click Launch confirm and dismiss it | The page shows You chose: false
+5. Click Launch prompt and type Zed then accept | The page shows You typed: Zed
+6. Click Launch modal | The modal with This is the modal body is shown
+7. Click Save changes | The modal is closed
+8. Click Launch modal | The modal is shown again
+9. Click Close | The modal is closed

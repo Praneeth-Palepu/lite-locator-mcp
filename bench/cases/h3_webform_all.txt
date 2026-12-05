@@ -1,0 +1,14 @@
+Title: User fills every kind of control in a web form and submits
+Steps | Expected result
+1. Open https://bonigarcia.dev/selenium-webdriver-java/web-form.html | The Web form page is shown
+2. Type Ann Lee in the Text input | -
+3. Type S3cret!pw in the Password field | -
+4. Type Order for two seats in the Textarea | -
+5. Choose Two in the Dropdown (select) | -
+6. Type Sea in the Dropdown (datalist) and pick Seattle from the suggestions | The datalist field shows Seattle
+7. Untick the Checked checkbox | The Checked checkbox is not ticked
+8. Tick the Default checkbox | The Default checkbox is ticked
+9. Select the Default radio | The Default radio is selected
+10. Set the Date picker to 12/25/2026 | The Date picker shows 12/25/2026
+11. Click Submit | The page shows Form submitted
+12. Check the page | The page shows Received!

@@ -1,0 +1,8 @@
+Title: User calculates with the server side calculator
+Steps | Expected result
+1. Open https://testpages.eviltester.com/styled/calculator | The Server Side Calculator page is shown
+2. Type 6 in the first number field | -
+3. Type 7 in the second number field | -
+4. Choose times in the operator dropdown | -
+5. Click Calculate | The answer shows 42
+6. Click Calculate again after changing the second number to 8 | The answer shows 48

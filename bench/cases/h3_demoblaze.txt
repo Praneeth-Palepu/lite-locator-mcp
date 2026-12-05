@@ -1,0 +1,19 @@
+Title: Shopper puts two products in the cart, removes one and places an order
+Steps | Expected result
+1. Open https://www.demoblaze.com/ | The PRODUCT STORE home is shown
+2. Click Laptops in the categories | Laptops are listed
+3. Open the first laptop | The product page is shown with a price
+4. Click Add to cart | The page shows Product added
+5. Click Home | The PRODUCT STORE home is shown
+6. Click Phones in the categories | Phones are listed
+7. Open Samsung galaxy s6 | The product page is shown with $360
+8. Click Add to cart | The page shows Product added
+9. Open the Cart | Two products are listed in the cart
+10. Delete the Samsung galaxy s6 from the cart | One product remains in the cart
+11. Click Place Order | The Place order form is shown
+12. Type Ann Lee in the Name field | -
+13. Type Spain in the Country field | -
+14. Type Madrid in the City field | -
+15. Type 4111111111111111 in the Credit card field | -
+16. Type 12 in the Month field and 2027 in the Year field | -
+17. Click Purchase | The page shows Thank you for your purchase!

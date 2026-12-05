@@ -1,0 +1,12 @@
+Title: User completes the Formy complete web form
+Steps | Expected result
+1. Open https://formy-project.herokuapp.com/form | The Complete Web Form is shown
+2. Type Ann in the First name field | -
+3. Type Lee in the Last name field | -
+4. Type QA Lead in the Job title field | -
+5. Select College as the highest level of education | College is selected
+6. Tick Female for sex | Female is ticked
+7. Choose 5-9 in Years of experience | The years of experience shows 5-9
+8. Type 12/25/2026 in the Date field | The date field shows 12/25/2026
+9. Click Submit | The page shows Thanks for submitting your form
+10. Check the confirmation | The page shows The form was successfully submitted!

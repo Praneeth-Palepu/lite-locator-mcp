@@ -1,0 +1,9 @@
+Title: Shopper pages through tablets and opens one
+Steps | Expected result
+1. Open https://webscraper.io/test-sites/e-commerce/static | The E-commerce training site page is shown
+2. Click Computers in the side menu | Laptops and Tablets are listed
+3. Click Tablets | The Computers / Tablets page is shown with Lenovo IdeaTab
+4. Click page 2 in the pager | Different tablets are listed
+5. Click page 3 in the pager | Different tablets are listed
+6. Click the first tablet shown | The product page opens with a price
+7. Go back to the tablets list | The Computers / Tablets page is shown

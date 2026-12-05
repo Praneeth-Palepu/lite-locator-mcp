@@ -1,0 +1,7 @@
+<!doctype html><title>Late</title><h1>Directory</h1>
+<div id="f"><label>Staff member</label></div><div id="spin">Loading</div>
+<script>
+let n=0; const t=setInterval(()=>{ document.getElementById('spin').textContent='Loading'+'.'.repeat(++n%4);
+  if(n>=14){clearInterval(t);document.getElementById('spin').remove();
+  const i=document.createElement('input');i.placeholder='Type for hints...';document.getElementById('f').appendChild(i);} },800);
+</script>

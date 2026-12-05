@@ -1,0 +1,6 @@
+Title: User adds and removes elements
+Steps | Expected result
+1. Open https://practice.expandtesting.com/add-remove-elements | The Add/Remove Elements page is shown
+2. Click Add Element three times | Three Delete buttons are shown
+3. Click the first Delete button | Two Delete buttons remain
+4. Click Add Element once more | Three Delete buttons are shown

@@ -1,0 +1,16 @@
+Title: Bank manager adds a customer, finds them and opens an account
+Steps | Expected result
+1. Open https://www.globalsqa.com/angularJs-protractor/BankingProject/#/login | The XYZ Bank home page is shown
+2. Click Bank Manager Login | The Add Customer button is shown
+3. Click Add Customer | -
+4. Type Asha in the First Name field | -
+5. Type Rao in the Last Name field | -
+6. Type 411001 in the Post Code field | -
+7. Click the Add Customer submit button | -
+8. Click Customers | The page shows Asha
+9. Type Asha in the Search Customer field | The list shows a customer named Asha
+10. Click Open Account | -
+11. Select Asha Rao as the customer | -
+12. Select Dollar as the currency | -
+13. Click Process | -
+14. Click Customers | The page shows Asha

@@ -1,0 +1,8 @@
+<!doctype html><title>Library</title><h1>Library</h1>
+<div id="list"><div class="card"><img alt="Alpha Atlas" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width=40 height=40 onclick="det()"><span>Alpha Atlas</span></div>
+<div class="card"><img alt="Beta Bible" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width=40 height=40 onclick="det()"><span>Beta Bible</span></div></div>
+<p id="d"></p><nav><span id="ind">Page 1 of 2</span> <a href="#" id="nx" onclick="nxt();return false">&rsaquo;</a></nav>
+<script>
+function det(){document.getElementById('d').textContent='Showing details'}
+function nxt(){document.getElementById('ind').textContent='Page 2 of 2';document.getElementById('list').innerHTML='<div class="card"><span>Gamma Guide</span></div>'}
+</script>

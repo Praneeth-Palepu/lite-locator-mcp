@@ -361,10 +361,13 @@ class Result:
         step as a comment, so an incomplete script never passes by accident."""
         lines = list(self.lines)
         if self.healed and self.passed:
+            lines = _guard_repeats(lines)
             lines.insert(0, f"// healed: replanned after failing at {self.healed[0]!r}; "
                             "review that the repaired path is what the case means")
-        if self.popups or any("dialogs" in x for x in lines):     # popups: accept them, keep their text
-            lines = ["const dialogs = [];", "page.on('dialog', d => { dialogs.push(d.message()); d.accept(); });"] + lines
+        if self.popups or any("dialogs" in x or "dialogAnswer" in x for x in lines):     # popups: accept them, keep their text
+            lines = ["const dialogs = [];", "let dialogAnswer = null;",
+                     "page.on('dialog', d => { dialogs.push(d.message()); const a = dialogAnswer; dialogAnswer = null; "
+                     "(a && a.dismiss ? d.dismiss() : a && a.text != null ? d.accept(a.text) : d.accept()).catch(() => {}); });"] + lines
         body = "\n".join("  " + x for x in lines)
         fn = "test"
         if not self.passed:
@@ -377,6 +380,66 @@ class Result:
                 body += f"\n  // NOT RUN: {k}"
         return (f"import {{ test, expect }} from '@playwright/test';\n\n"
                 f"{fn}({_q(title)}, async ({{ page }}) => {{\n{body}\n}});\n")
+
+
+_REPEATABLE = re.compile(r"^await (.+?)\.(?:fill|click|check|uncheck|selectOption|dblclick|hover|pressSequentially)\(")
+
+
+def _dialog_answer(step):
+    """How the step answers the browser dialog its click opens, when the sentence says so: "click Launch confirm and
+    dismiss it" -> ("dismiss", None); "click Launch prompt and type Zed then accept" -> ("accept", "Zed"). None: the
+    default, accept (what a user pressing OK does)."""
+    t = step or ""
+    m = re.search(r"\b(?:and|then|,)\s+(?:type|enter)\s+['\"]?(.+?)['\"]?\s+(?:and|then)\s+(?:accept|confirm|ok)\b", t, re.I)
+    if m:
+        return "accept", m[1].strip()
+    if re.search(r"\b(?:and|then|,)\s+(?:dismiss|cancel|decline|reject)\b(?:\s+(?:it|the\s+\w+|this))?\s*$", t.strip(" ."), re.I):
+        return "dismiss", None
+    return None
+
+
+_DLG = r"\b(?:alert|confirm(?:ation)?|prompt|dialog|pop-?up)\b"
+
+
+def _fold_dialog_steps(steps):
+    """A browser dialog is not part of the page: no step can click its OK or Cancel. The planner writes "Accept the
+    confirm dialog" / "Type Zed in the prompt dialog" as steps of their own; they belong to the click that opened the
+    dialog, which answers it ("... and dismiss it", "... and type Zed then accept")."""
+    out = []
+    for s in steps:
+        prev = out[-1] if out else None
+        text = f"{s.get('step') or ''} {s.get('target') or ''}"
+        if prev and prev.get("op") == "click" and re.search(_DLG, text, re.I) and not re.search(r"\b(?:launch|open|show)\b", text, re.I):
+            base = re.sub(r"\s+(?:and|then)\s+(?:dismiss|cancel|accept|type|enter)\b.*$", "", prev.get("step") or "")
+            if s.get("op") == "type" and s.get("value"):
+                prev["step"] = f"{base} and type {s['value']} then accept"
+                prev["_typed"] = True
+                continue
+            if s.get("op") == "click" and re.search(r"\b(?:dismiss|cancel|decline|reject|close)\b", text, re.I):
+                prev["step"] = f"{base} and dismiss it"
+                continue
+            if s.get("op") == "click" and re.search(r"\b(?:accept|confirm|ok|okay|yes)\b", text, re.I):
+                if not prev.pop("_typed", None):
+                    prev["step"] = base
+                continue
+        out.append(s)
+    return out
+
+
+def _guard_repeats(lines):
+    """A healed run can do the same thing twice (a form typed and submitted, found not to have taken, then done again).
+    The second time the page has usually moved on and a plain script would wait for ever for the field. A line that
+    repeats an earlier line exactly is therefore written to run only when its element is still on the page."""
+    seen, out = set(), []
+    for x in lines:
+        m = _REPEATABLE.match(x) if x.endswith(";") and "\n" not in x else None
+        if m and x in seen:
+            out.append(f"if (await {m[1]}.count() > 0) {{ {x} }}      // repeated by a repair: only if still there")
+        else:
+            out.append(x)
+        if m:
+            seen.add(x)
+    return out
 
 
 EXTRA_OPS = {"scroll", "upload", "drag", "wait", "verify_count", "switch_tab", "close_tab", "save", "fill_form"}
@@ -394,13 +457,20 @@ class TestRunner:
     wait_text = 30.0    # seconds a wait(text) step waits for the text (the script allows twice as long: a slow day is not a failure)
 
     def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None, replan=4, settle=3.0,
-                 backtrack=1, base_url=None, action_timeout=10.0, validate=True, budget=None, progress=None, restart=True):
+                 backtrack=1, base_url=None, action_timeout=10.0, validate=True, budget=None, progress=None, restart=True,
+                 segment_heal=False, segment_replans=2, max_calls=None):
         """llm: a LangChain chat model (anything with .invoke returning a message) or a function prompt -> text.
         planner: a different model for the one planning call per test case (e.g. the same model in JSON mode).
         margin: how far (fused z-score units) the top match must lead the second to act without the LLM.
         strict: the LLM chooses every element (for re-running a failed case).
         settle: seconds to wait for a click's effect before reporting "no change" (raise it for slow servers).
         replan: (default 4) how many times per case the planner may rewrite the remaining steps after an action step fails
+        segment_heal: the case is cut into segments that each end at a check. A segment must pass (its check too) before
+            the next starts: a failed check is repaired there or the run stops, it is not carried forward. A repair
+            rewrites only the current segment (the later segments stay as planned) and is shown the segments that already
+            passed (steps, code, results). Each segment gets segment_replans repairs; `replan` caps them over the case.
+        max_calls: stop repairing and restarting once a case has used this many LLM calls (None = no cap): a case that
+            cannot be repaired then fails after a bounded cost instead of spending dozens of calls.
         restart: when a run still fails after its repairs, start over once in a fresh browser: the planner is shown what
             the failed run did and learned, and writes the whole step list again from the first step.
         validate: when a run needed healing (a replan), replay the repaired plan once in a fresh browser context. The
@@ -421,6 +491,7 @@ class TestRunner:
             a function that receives each event as a dict. Tells where a run was when it stalled."""
         self.replan, self.settle, self.backtrack, self.base_url = replan, settle, backtrack, base_url
         self.restart = restart
+        self.segment_heal, self.segment_replans, self.max_calls = segment_heal, segment_replans, max_calls
         self._memo = {}
         self.action_timeout, self.validate, self._validating = action_timeout, validate, False
         self.budget, self.progress, self._t0, self.plan_issues = budget, progress, None, []
@@ -482,7 +553,7 @@ class TestRunner:
         base = f"(The site under test is {self.base_url}.)\n" if self.base_url else ""
         if self._t0 is None:
             self._t0 = time.time()
-        steps = self._steps_from(self.ask(PLAN + base + case + lessons, "plan"), case)
+        steps = _fold_dialog_steps(self._steps_from(self.ask(PLAN + base + case + lessons, "plan"), case))
         return self._complete(steps, case)
 
     def _complete(self, steps, case):
@@ -851,7 +922,10 @@ class TestRunner:
             return False
         if hits and hits[0].get("_near") and not note:
             return hits[0], "library"      # the field inside the group of the label the step names: nothing else to ask
-        if names and not note and not any(all(has(h["doc"], n) for n in names) for h in hits):
+        # a checkbox / radio is named by its caption, which the case may word differently ("Checkbox Item 1" for the page's
+        # "Checkbox 1"): the shortlist holds only controls of that kind, so the model chooses instead of "not on the page"
+        by_caption = op in ("check", "uncheck") and any((h.get("element") or {}).get("near") for h in hits)
+        if names and not note and not by_caption and not any(all(has(h["doc"], n) for n in names) for h in hits):
             # it is not on the page (yet): wait / open something first, don't guess
             return (None, "none") if wide else self.pick(page, s, op, exclude, note, wide=True)
         if not self.strict and not note:
@@ -951,6 +1025,21 @@ class TestRunner:
             if time.time() - t0 > limit:
                 return False
             time.sleep(0.3)
+
+    @staticmethod
+    def _dom_quiet(page, quiet_ms=800, limit_ms=8000):
+        """Wait until the page has stopped changing for quiet_ms (no DOM mutation), at most limit_ms. True when it waited
+        because the page was still changing: the caller then looks again."""
+        try:
+            return bool(page.evaluate("""([q, lim]) => new Promise(res => {
+                let t0 = Date.now(), changed = false, timer;
+                const done = () => { obs.disconnect(); res(changed); };
+                const arm = () => { clearTimeout(timer); timer = setTimeout(done, q); };
+                const obs = new MutationObserver(() => { changed = true; arm(); if (Date.now() - t0 > lim) done(); });
+                obs.observe(document.documentElement, {subtree: true, childList: true, attributes: true, characterData: true});
+                arm(); })""", [quiet_ms, limit_ms]))
+        except Exception:
+            return False
 
     @staticmethod
     def _settle(page):
@@ -1122,7 +1211,10 @@ class TestRunner:
         action = ACTION.get(op)
         if not action:
             return False, f"unknown step type {op!r}", "-"
-        if op == "select" and not self._has_fit(page, s, op):    # "select 12 as month" in a plain text field
+        if op == "select" and self._radio_for(page, s):
+            # "select College as the education level": the value is the caption of a radio button, no dropdown has it
+            op, action, s["target"] = "check", "check", f"{s.get('value')} radio button"
+        elif op == "select" and not self._has_fit(page, s, op):    # "select 12 as month" in a plain text field
             op, action = "type", "fill"
         hit, who = self.pick(page, s, op)
         for n in range(3):      # the page may still be rendering (after back / navigation): look again
@@ -1186,9 +1278,10 @@ class TestRunner:
             on_req = lambda r, reqs=reqs: (   # noqa: E731
                 reqs.append(r.url) if r.resource_type in ("xhr", "fetch", "document") else None)
             page.on("request", on_req)
-            try:    # alerts / confirms are accepted, like a user would
+            ans = _dialog_answer(s.get("step")) if action == "click" else None
+            try:    # alerts / confirms are accepted, like a user would, unless the step says how to answer
                 res = act(page, lv, "dblclick" if s.get("double") and action == "click" else action, v,
-                          wait_max=self.settle, dialog="accept")
+                          wait_max=self.settle, dialog=ans[0] if ans else "accept", prompt_text=ans[1] if ans else None)
             except Exception as e:
                 if "context was destroyed" in str(e) or "navigation" in str(e).lower():
                     self._settle(page)      # the click went through and the page moved on while act() was looking
@@ -1222,7 +1315,7 @@ class TestRunner:
             quiet_ok = False
             suspect = False
             if action == "click" and changed:
-                why_not = self._suspect(page, s, res, url0, href)
+                why_not = self._suspect(page, s, res, url0, href, hit, who)
                 if why_not:     # something changed, but not what this click is for: not proof that it worked
                     res, changed, suspect = f"{why_not}\n{res}", False, True
             if action == "click" and not changed:
@@ -1242,6 +1335,8 @@ class TestRunner:
                 code = f"await {js}{CODE[action].format(v=_q(v))};"
                 if s.get("double") and action == "click":
                     code = code.replace(".click()", ".dblclick()")
+                if ans:     # the script answers the dialog the same way
+                    code = f"dialogAnswer = {json.dumps(dict(dismiss=ans[0] == 'dismiss', text=ans[1]))}; " + code
                 if action == "select":      # by label, value or position: whichever matched
                     k, val = next(iter(kw.items()))
                     code = f"await {js}.selectOption({{ {k}: {val if k == 'index' else _q(val)} }});"
@@ -1335,12 +1430,17 @@ class TestRunner:
     CLOSERS = re.compile(r"\b(close|cancel|dismiss|remove|delete|hide|clear|collapse|done|ok|save|apply|confirm|submit|"
                          r"accept|yes|continue|select|choose|pick|reset|empty|uncheck|deselect|sign out|log ?out)\b", re.I)
 
-    def _suspect(self, page, s, res, url0, href):
+    def _suspect(self, page, s, res, url0, href, hit=None, who=""):
         """A click 'changed something', but not what that click is for. Two cases: a link to another page that did
         not go there (it only closed a dialog or moved the page about), and a click whose only effect is that things
         disappeared, when the step is not about closing or removing anything."""
         if "dialog appeared" in res or "new tab opened" in res:
             return ""
+        if hit and who != "recovery" and not s.get("_pin") and self._content_not_named(s, hit):
+            # success is not "the page changed": a picture or a paragraph in the content that the step does not name
+            # changed something, but it is not the control the step is about
+            return (f"The element clicked ({hit['doc'][:60]}) is content, and its own text does not name what the step "
+                    "acts on: the change is not proof that the step was done.")
         moved = res.startswith("Navigated") or "\nNavigated to a new page" in res or page.url != url0
         if moved:
             return ""
@@ -1351,6 +1451,26 @@ class TestRunner:
         if rows and "+" not in rows and "~" not in rows and not self.CLOSERS.search(s.get("step") or ""):
             return "Things only disappeared; the step is not about closing or removing."
         return ""
+
+    def _calls_used_up(self):
+        return bool(self.max_calls) and sum(u["calls"] for u in self.usage.values()) >= self.max_calls
+
+    CONTENT_ROLES = {"img", "text", "generic", "heading", "listitem", "paragraph", "cell", "figure", "image", "row"}
+
+    @classmethod
+    def _content_not_named(cls, s, hit):
+        """The element is page content (not a button, link, tab or field) whose own words share nothing with the step's
+        target. A step that names a position ("the first product") or no words at all is not judged."""
+        if hit.get("role") not in cls.CONTENT_ROLES or ORDINAL.search(s.get("query") or s.get("step") or ""):
+            return False
+        said = {w for w in re.findall(r"\w+", (s.get("target") or "").lower()) if w not in KIND_WORDS and len(w) > 1}
+        if not said:
+            return False
+        head = re.split(r" \| (?:near|section|row|in):", hit["doc"])[0]
+        own = set(re.findall(r"\w+", head.lower()))
+        if not own - {"img", "text", "generic", "heading", "cell"}:
+            return False        # it carries no words of its own: nothing to compare
+        return not any(w.rstrip("s") == o.rstrip("s") for w in said for o in own)
 
     @staticmethod
     def _mark_form(lv):
@@ -1694,9 +1814,19 @@ class TestRunner:
             return None
 
     def _op_verify_count(self, page, s, v, lines):
+        """A count that failed leaves nothing in the script: its line described a page state that never held, and
+        a retry (another group, a repaired target) writes the line that did."""
+        n0 = len(lines)
+        res = self._op_verify_count_try(page, s, v, lines)
+        if not res[0]:
+            del lines[n0:]
+        return res
+
+    def _op_verify_count_try(self, page, s, v, lines):
         """verify_count(target, value): how many visible elements there are. target is a kind of element (rows, links,
         buttons, headings, images, checkboxes, options, tabs, list items, cells) or a text; value is N, "at least N"
         or "at most N"."""
+        n0 = len(lines)
         m = re.search(r"(at least|at most|>=|<=|>|<)?\s*(\d+)", str(v or ""), re.I)
         if not m:
             return False, "the plan has no number for this count", "-"
@@ -1798,8 +1928,10 @@ class TestRunner:
         extra = ""
         if not by_state and rel in ("=", "at least", ">=") and not s.get("_asked_group") and not t.lower().startswith("css:"):
             s["_asked_group"] = True
+            mark = len(lines)
             r = self._count_group(page, s, t, rel, n, ok_of, lines)
             if r is True:
+                del lines[n0:mark]      # the words' own count was wrong and the group's replaces it: only that one holds
                 return True, f"counted in the group the model chose for {t!r}", "llm"
             extra = r or ""
         return False, f"found {got[0]}, expected {rel} {n}. {self._census(page)}{extra}", "-"
@@ -2145,6 +2277,7 @@ class TestRunner:
         except Exception:  # noqa: S110 - no frame information: the rest still helps
             pass
         extra += self._fields_now(page)
+        extra += getattr(self, "_segment_note", "") if self.segment_heal else ""
         if s.get("_wrote"):
             extra += (f"The runner changed what the planner wrote for the failed step: {s['_wrote']}. Write the step so "
                       "that it is not changed (a state or value the runner rules would rewrite needs the words it expects).\n")
@@ -2286,6 +2419,20 @@ class TestRunner:
                 return True, f"opened the dropdown and chose {v}"
         return False, f"the dropdown has no option {v!r}"
 
+    def _radio_for(self, page, s):
+        """True when a select step's value is the caption of a radio button and no dropdown on the page offers it."""
+        v = str(s.get("value") or "").strip()
+        if not v:
+            return False
+        try:
+            if page.evaluate("v => [...document.querySelectorAll('select option, [role=option]')]"
+                             ".some(o => o.textContent.trim().toLowerCase() === v.toLowerCase())", v):
+                return False
+            return any(h["role"] == "radio" and v.lower() in (h.get("doc") or "").lower()
+                       for h in self.loc.find(page, f"{v} radio button", max=12))     # its caption is in the doc ("near: ...")
+        except Exception:
+            return False
+
     def _has_fit(self, page, s, op):
         return any(h["role"] in FIT[op] for h in self.loc.find(page, s.get("query") or s["step"], max=8))
 
@@ -2416,6 +2563,16 @@ class TestRunner:
             changed = sorted(((k, t) for k, t in m1.items() if m0.get(k) != t and not VOLATILE.search(k) and "\n" not in t
                               and not (k.startswith("id=") and (clock.search(t) or len(t) > 25))),
                              key=lambda x: len(x[1]))     # the innermost / shortest: the badge, not the whole link
+            def _unique(k):     # a test id shared by every list row would break the wait (strict mode) in the script
+                try:
+                    a, v = k.split("=", 1)
+                    loc = page.locator(f"[{a}={_q(v)}]")
+                    # one now, but a row of a list or table is one of several other times (a filter hid its siblings)
+                    return loc.count() == 1 and not loc.evaluate(
+                        "e => !!e.closest('li, tr, [role=listitem], [role=row], [role=option], article')")
+                except Exception:  # noqa: BLE001 - page changing: do not trust it
+                    return False
+            changed = [c for c in changed if _unique(c[0])]
             for k, t in changed[:1]:
                 attr, val = k.split("=", 1)
                 lines.append(f"await expect(page.locator({_q(f'[{attr}={_q(val)}]')})).toHaveText({_q(t)});")
@@ -2603,6 +2760,7 @@ class TestRunner:
         res = self._run_once(page, case, steps)
         browser = getattr(page.context, "browser", None)
         if not res.passed and self.restart and not self._validating and browser and not self._over() \
+                and not self._calls_used_up() \
                 and (res.steps or [{}])[0].get("op") == "open" \
                 and not (any(e.startswith("decided: the page does not do") for e in res.events[-3:])
                          and sum(e.startswith(("replan:", "backtrack:", "unblocked")) for e in res.events) < 2):
@@ -2696,6 +2854,7 @@ class TestRunner:
         lines, log = [], []
         self._switch = None
         replans, bt, i = self.replan, self.backtrack, 0
+        seg_left, seg_done = self.segment_replans, 0     # segment_heal: repairs left in this segment, segments passed
         self._last_nav, self._avoid_for, self.unverified, navs = None, {}, [], []
         while i < len(steps):
             s = steps[i]
@@ -2721,6 +2880,17 @@ class TestRunner:
                     ok, info, who = self._exec(page, s, lines)
                 except Exception as e:
                     ok, info, who = False, f"error: {str(e)[:500]}", "-"
+                if not ok and info.startswith("no matching element") and s.get("op") in ACTION and self._dom_quiet(page):
+                    # the page was still changing (a single-page app filling in): look again before anything is blamed
+                    n1 = len(lines)
+                    try:
+                        ok, info, who = self._exec(page, s, lines)
+                    except Exception as e:
+                        ok, info, who = False, f"error: {str(e)[:500]}", "-"
+                    if not ok:
+                        del lines[n1:]
+                    else:
+                        self.events.append(f"waited for the page to stop changing: {s.get('step')!r} then found its element")
                 if self._switch is not None:        # an action opened a tab (or the plan switched / closed one)
                     page, self._switch = self._switch, None
                 if ok and s.get("_repair") and s.get("op") == "click" and re.search(r"No (?:visible effect|change detected)", info or "") \
@@ -2761,26 +2931,39 @@ class TestRunner:
             is_check = (s.get("op") or "").startswith("verify")
             if not ok and not self._over():
                 sig = f"{s.get('step')!r} failed with {info[:70]!r}"
-                if replans > 0 and self._tried.count(sig) < 2:      # the same failure a third time: it cannot be repaired
+                if replans > 0 and self._tried.count(sig) < 2 and (not self.segment_heal or seg_left > 0) \
+                        and not self._calls_used_up():
+                    # the same failure a third time: it cannot be repaired
                     replans -= 1
+                    seg_left -= 1
                     if navs:
                         info += (f" (the click {navs[-1]['step']!r} went from {navs[-1]['url']} to {page.url}: "
                                  "if that was the wrong page, the first step is back)")
+                    end = len(steps)
+                    if self.segment_heal:       # only this segment is rewritten; the later segments stay as planned
+                        end = next((j + 1 for j in range(i - 1, len(steps))
+                                    if (steps[j].get("op") or "").startswith("verify")), len(steps))
+                        self._segment_note = (f"The case is run in segments, each ending at a check. {seg_done} earlier "
+                                              "segment(s) passed (the steps above, with their results): the page is where "
+                                              "they left it, so continue from it. Rewrite only the steps up to and "
+                                              f"including the check {steps[end - 1].get('step')!r}; later steps are kept.\n")
                     try:
-                        new = self._replan(page, case, steps, i - 1, log, info, check=is_check)
+                        new = self._replan(page, case, steps[:end], i - 1, log, info, check=is_check)
                     except Exception:
                         new = None
                     self.events.append(f"replan: {s.get('step')!r} failed ({info[:80]}); {len(new or [])} new step(s)")
                     if new:
                         s["_healed"] = True        # the repaired steps that follow take its place in a replay
                         new[0]["_repair"] = True
-                        steps[i:] = new
+                        steps[i:end] = new
                         self.vars_planned |= {str(x.get("value")) for x in new if x.get("op") == "save"}
                         log[-1]["info"] += f" (replanned: {len(new)} steps)"
                         log[-1]["healed"] = True        # the repaired path follows; this failure is not in the script
                         continue
-                if not is_check:
-                    break   # an action failed: later steps would run on the wrong page
+                if not is_check or self.segment_heal:
+                    break   # an action failed: later steps would run on the wrong page (segments: a failed check too)
+            if ok and is_check and self.segment_heal:
+                seg_done, seg_left = seg_done + 1, self.segment_replans       # the segment passed: a fresh budget
         stopped = any(not x["ok"] and not x.get("healed") for x in log)
         left = [x.get("step") or x.get("op") for x in steps[i:]] if stopped else []
         return Result(steps, log, lines, self.usage, list(self.dialogs), list(self.events), left,

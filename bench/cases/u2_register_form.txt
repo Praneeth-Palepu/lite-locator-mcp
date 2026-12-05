@@ -1,0 +1,12 @@
+Title: Visitor fills the registration form
+Steps | Expected result
+1. Open https://demo.automationtesting.in/Register.html | The Register page is shown
+2. Type Asha in the First Name field | -
+3. Type Rao in the Last Name field | -
+4. Type 12 Main Street in the Address field | -
+5. Type asha.rao@example.com in the Email address field | -
+6. Type 9876543210 in the Phone field | -
+7. Choose FeMale as the gender | FeMale is selected
+8. Tick Cricket and Movies | Cricket and Movies are ticked
+9. Make sure the First Name field holds Asha | -
+10. Make sure the Email address field holds asha.rao@example.com | -

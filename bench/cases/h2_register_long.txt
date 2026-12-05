@@ -1,0 +1,19 @@
+Title: Visitor completes the long registration form
+Steps | Expected result
+1. Open https://demo.automationtesting.in/Register.html | The Register page is shown
+2. Type Asha in the First Name field | -
+3. Type Rao in the Last Name field | -
+4. Type 12 Main Street in the Address field | -
+5. Type asha.rao@example.com in the Email address field | -
+6. Type 9876543210 in the Phone field | -
+7. Choose FeMale as the gender | FeMale is selected
+8. Tick Cricket and Hockey | Cricket and Hockey are ticked
+9. Select Android in the Skills dropdown | Android is selected in the Skills dropdown
+10. Select India in the Country dropdown | India is selected in the Country dropdown
+11. Select 1990 in the Year dropdown | -
+12. Select May in the Month dropdown | -
+13. Select 12 in the Day dropdown | -
+14. Type Secret123 in the Password field | -
+15. Type Secret123 in the Confirm Password field | -
+16. Make sure the First Name field holds Asha | -
+17. Make sure the Email address field holds asha.rao@example.com | -

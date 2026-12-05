@@ -1,0 +1,17 @@
+Title: Traveller registers a Mercury Tours account and returns to sign-on
+Steps | Expected result
+1. Open https://demo.guru99.com/test/newtours/ | The Mercury Tours home page is shown
+2. Click REGISTER | The registration form is shown
+3. Type Ann in the First Name field | -
+4. Type Lee in the Last Name field | -
+5. Type 5551234567 in the Phone field | -
+6. Type ann.lee@example.com in the Email field | -
+7. Type 12 Main Street in the Address field | -
+8. Type Madrid in the City field | -
+9. Type 28001 in the Postal Code field | -
+10. Choose SPAIN in the Country dropdown | The Country shows SPAIN
+11. Type annlee77 in the User Name field | -
+12. Type pw12345 in the Password field | -
+13. Type pw12345 in the Confirm Password field | -
+14. Click Submit | The page shows Dear Ann Lee, Thank you for registering
+15. Click SIGN-ON | The page shows Welcome back to Mercury Tours!

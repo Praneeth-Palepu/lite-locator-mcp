@@ -539,7 +539,7 @@ def _extra(tabs, dialogs, dialog_choice):
     return out + [f"A new tab opened: {u}" for u in tabs]
 
 
-def act(page, hit, action, value=None, wait_max=WAIT_MAX, dialog="dismiss"):
+def act(page, hit, action, value=None, wait_max=WAIT_MAX, dialog="dismiss", prompt_text=None):
     """Do one action on a find() hit (or a Playwright Locator) and return what changed, as a few lines: a navigation
     summary, the added/removed/changed elements, or "No change detected within N s" (after waiting for late
     responses). New tabs and browser dialogs are reported; dialog: "dismiss" (default) or "accept".
@@ -552,7 +552,7 @@ def act(page, hit, action, value=None, wait_max=WAIT_MAX, dialog="dismiss"):
     quiet = noise(b1.snapshot, before.snapshot) if b1.url == before.url else frozenset()
     tabs, dialogs = [], []
     on_page = lambda p: tabs.append(p.url)
-    on_dialog = lambda d: (dialogs.append(d.message), d.accept() if dialog == "accept" else d.dismiss())
+    on_dialog = lambda d: (dialogs.append(d.message), d.accept(prompt_text) if dialog == "accept" and prompt_text is not None else d.accept() if dialog == "accept" else d.dismiss())
     page.context.on("page", on_page)
     page.on("dialog", on_dialog)
     try:
@@ -585,7 +585,7 @@ def act(page, hit, action, value=None, wait_max=WAIT_MAX, dialog="dismiss"):
         page.remove_listener("dialog", on_dialog)
 
 
-async def aact(page, hit, action, value=None, wait_max=WAIT_MAX, dialog="dismiss"):
+async def aact(page, hit, action, value=None, wait_max=WAIT_MAX, dialog="dismiss", prompt_text=None):
     """act() for an async Playwright page."""
     from .diff import VALIDATION_ACTIONS, VALIDATION_JS, noise, outcome, validation_lines
     import time
@@ -598,7 +598,7 @@ async def aact(page, hit, action, value=None, wait_max=WAIT_MAX, dialog="dismiss
 
     async def on_dialog(d):
         dialogs.append(d.message)
-        await (d.accept() if dialog == "accept" else d.dismiss())
+        await (d.accept(prompt_text) if dialog == "accept" and prompt_text is not None else d.accept() if dialog == "accept" else d.dismiss())
     page.context.on("page", on_page)
     page.on("dialog", on_dialog)
     try:

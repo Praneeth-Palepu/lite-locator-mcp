@@ -1,0 +1,6 @@
+Title: User picks a country using autocomplete
+Steps | Expected result
+1. Open https://practice.expandtesting.com/autocomplete | The Autocomplete page is shown
+2. Type Ger in the country field | A suggestion list appears
+3. Choose Germany from the suggestions | The field contains Germany
+4. Click Submit | The result mentions Germany

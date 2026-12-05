@@ -1,0 +1,13 @@
+Title: User fills in and resets the contact form
+Steps | Expected result
+1. Open https://webdriveruniversity.com/Contact-Us/contactus.html | The Contact Us form is shown
+2. Type Ann in the First Name field | -
+3. Type Lee in the Last Name field | -
+4. Type ann@example.com in the Email field | -
+5. Type Hello there in the Comments field | -
+6. Click Reset | The fields are empty
+7. Type Bob in the First Name field | -
+8. Type Roe in the Last Name field | -
+9. Type bob@example.com in the Email field | -
+10. Type Second try in the Comments field | -
+11. Click Submit | The page shows Thank You for your Message

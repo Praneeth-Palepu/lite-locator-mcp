@@ -1,0 +1,6 @@
+Title: User pages through a dynamic table
+Steps | Expected result
+1. Open https://practice.expandtesting.com/dynamic-pagination-table | The Dynamic pagination Table page is shown
+2. Show 3 rows per page | Only 3 students are listed
+3. Go to the next page of the table | A different set of students is shown
+4. Search the table for a student name from page two | Only matching students are listed

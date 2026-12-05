@@ -78,7 +78,18 @@
     return c && !c.contains(el) ? clean(c.innerText, 60) : '';
   };
   const ownText = (el) => clean([...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(' '));
+  // a checkbox / radio without a <label> often has its caption as the bare text right after it: <input type=checkbox>Checkbox 1
+  const trailingCaption = (el) => {
+    if (el.tagName !== 'INPUT' || !['checkbox', 'radio'].includes((el.type || '').toLowerCase())) return '';
+    if (el.labels && el.labels.length) return '';
+    let n = el.nextSibling, t = '';
+    while (n && (n.nodeType === 3 || (n.nodeType === 1 && ['B', 'I', 'EM', 'STRONG', 'SPAN', 'FONT'].includes(n.tagName)))) {
+      t += ' ' + (n.textContent || ''); n = n.nextSibling;
+    }
+    return clean(t, 60);
+  };
   const prevText = (el) => {
+    const tc = trailingCaption(el); if (tc) return tc;
     // label-like text just before the element (sibling or parent's sibling), e.g. <p>Username</p><input>
     let n = el, hops = 0;
     while (n && hops < 3) {

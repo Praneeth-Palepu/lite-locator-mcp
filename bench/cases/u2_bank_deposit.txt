@@ -1,0 +1,9 @@
+Title: Customer logs in and deposits money
+Steps | Expected result
+1. Open https://www.globalsqa.com/angularJs-protractor/BankingProject/#/login | The XYZ Bank home page is shown
+2. Click Customer Login | -
+3. Select Hermoine Granger as the user | -
+4. Click Login | The page shows Welcome Hermoine Granger
+5. Click Deposit | -
+6. Type 500 in the Amount to be Deposited field | -
+7. Click the Deposit submit button | The page shows Deposit Successful

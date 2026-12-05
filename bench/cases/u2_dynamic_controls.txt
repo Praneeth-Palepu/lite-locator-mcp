@@ -1,0 +1,7 @@
+Title: Tester removes and adds a checkbox, then enables a field and types in it
+Steps | Expected result
+1. Open https://practice.expandtesting.com/dynamic-controls | The Dynamic Controls page is shown
+2. Click Remove | The text A checkbox is no longer shown
+3. Click Add | The text A checkbox is shown again
+4. Click Enable | -
+5. Type hello in the text field | The text field holds hello

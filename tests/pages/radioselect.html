@@ -1,0 +1,7 @@
+<!doctype html><title>Form</title><h1>Form</h1>
+<form><label for="exp">Years</label><select id="exp"><option>0-1</option><option>2-4</option></select>
+<div><strong>Highest level of education</strong><br>
+<input type="radio" name="e" value="h">High School
+<input type="radio" name="e" value="c">College
+<input type="radio" name="e" value="g">Grad School</div></form>
+<p id="r"></p><script>document.querySelectorAll('input').forEach(i=>i.onchange=()=>r.textContent='Picked '+i.value)</script>
