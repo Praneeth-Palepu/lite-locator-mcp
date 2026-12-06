@@ -1,0 +1,9 @@
+Title: Guest sorts the shop by price, adds two products, removes one and checks the cart total
+Steps | Expected result
+1. Open https://cms.demo.katalon.com/ | The Katalon Shop product list is shown
+2. Sort by price: low to high | The products are listed cheapest first
+3. Add the Flying Ninja to the cart from the list | The Flying Ninja is added to the cart
+4. Add the Patient Ninja to the cart from the list | The Patient Ninja is added to the cart
+5. Open the cart | The cart lists Flying Ninja and Patient Ninja
+6. Remove the Flying Ninja from the cart | The cart lists Patient Ninja and not Flying Ninja
+7. Proceed to checkout | The Billing details form is shown with Patient Ninja in Your order

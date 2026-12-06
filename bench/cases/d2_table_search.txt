@@ -1,0 +1,11 @@
+Title: User searches, sorts and pages a data table
+Steps | Expected result
+1. Open https://www.lambdatest.com/selenium-playground/table-sort-search-demo | The Table Sorting And Searching page is shown
+2. Type Tokyo in the Search box | Only Tokyo rows are listed
+3. Check the table | A. Satou is listed
+4. Check the table | A. Bennett is not listed
+5. Clear the Search box | All rows are listed again
+6. Click the Age column header to sort | The rows are sorted by age
+7. Click the Age column header again | The rows are sorted by age in the other direction
+8. Click Next to go to the second page | The page shows a different set of rows
+9. Click Previous | The first page is shown again

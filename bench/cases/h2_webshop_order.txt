@@ -1,0 +1,13 @@
+Title: New customer registers, buys a book through the multi-step checkout and logs out
+Steps | Expected result
+1. Open https://demowebshop.tricentis.com/ | The Demo Web Shop home page is shown
+2. Click Register | The Register form is shown
+3. Register as female Asha Rao with email asha.1796558377h1@example.com and password Passw0rd!23 | Your registration completed is shown
+4. Click Continue | asha.1796558377h1@example.com is shown in the header
+5. Search for Fiction and open the book Fiction | The Fiction product page is shown
+6. Add it to the cart and open the Shopping cart | The cart lists Fiction
+7. Agree with the terms of service and click Checkout | The Billing address step is shown
+8. Enter country India, city Bengaluru, address 12 MG Road, postal code 560001 and phone number 9876543210, then continue | The Shipping address step is shown
+9. Continue with the same shipping address, choose Ground shipping, choose Cash On Delivery payment and continue through the payment information | The Confirm order step lists Fiction
+10. Confirm the order | Your order has been successfully processed! is shown
+11. Click Log out | The Log in link is shown

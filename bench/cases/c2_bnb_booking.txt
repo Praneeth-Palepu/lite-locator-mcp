@@ -1,0 +1,11 @@
+Title: Guest books a room at Shady Meadows
+Steps | Expected result
+1. Open https://automationintesting.online/ | The Shady Meadows B&B home is shown
+2. Click Book Now in the rooms list for the first room | The booking calendar and form are shown
+3. Select two nights on the calendar | The selected nights are highlighted
+4. Click Reserve Now | The guest details fields are shown
+5. Type Ann in the Firstname field | -
+6. Type Lee in the Lastname field | -
+7. Type ann.lee@example.com in the Email field | -
+8. Type 07123456789 in the Phone field | -
+9. Click Reserve Now | The page shows Booking Successful!

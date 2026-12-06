@@ -1,0 +1,10 @@
+Title: New writer signs up, publishes an article, comments on it and deletes it
+Steps | Expected result
+1. Open https://conduit.bondaracademy.com/ | The conduit home page is shown
+2. Click Sign up | The Sign up form is shown
+3. Sign up with username writer1796548989g2, email writer1796548989g2@example.com and password Passw0rd!23 | The home page shows writer1796548989g2 in the top menu
+4. Click New Article | The article editor is shown
+5. Write an article titled Monsoon notes 1796548989g2, about Rain, with the body It rained all day. | -
+6. Publish the article | The article page shows Monsoon notes 1796548989g2 and It rained all day.
+7. Post the comment Lovely read on the article | The comment Lovely read is shown under the article
+8. Delete the article | The home page is shown

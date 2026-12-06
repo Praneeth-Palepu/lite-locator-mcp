@@ -1,0 +1,10 @@
+Title: Shopper logs in, buys a Samsung Mobile from Electronics and fills the billing address at checkout
+Steps | Expected result
+1. Open https://shop.qaautomationlabs.com/ | The Sign in form is shown
+2. Log in with email demo@demo.com and password demo | The shop home shows the Electronics category
+3. Open Electronics with its Shop Now link | The Electronics products are listed
+4. Filter by type Mobile | Samsung Mobile is listed and Samsung Laptop is not
+5. Add Samsung Mobile to the cart | The cart count in the header is 1
+6. Open the cart | The cart summary lists Samsung Mobile with Total: $150
+7. Proceed to checkout | The Billing Address form is shown
+8. Enter first name Asha, last name Rao, e-mail asha.rao@example.com, mobile 9876543210, address 12 MG Road, state Karnataka, city Bengaluru and pin code 560001, then click Continue | The next checkout step (payment) is shown

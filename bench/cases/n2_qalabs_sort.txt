@@ -1,0 +1,9 @@
+Title: Shopper logs in, sorts and filters electronics, adds two products and removes one from the cart
+Steps | Expected result
+1. Open https://shop.qaautomationlabs.com/ | The Sign in form is shown
+2. Log in with email demo@demo.com and password demo | The shop home shows the Electronics category
+3. Open Electronics with its Shop Now link | The Electronics products are listed
+4. Filter by brand LG | Only LG products are listed
+5. Sort by Price: Low to High | The first product listed is the cheapest LG product
+6. Add LG Mobile and LG Laptop to the cart | The cart count in the header is 2
+7. Open the cart and remove LG Mobile | The cart summary lists LG Laptop and not LG Mobile

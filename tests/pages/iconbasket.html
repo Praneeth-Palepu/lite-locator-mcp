@@ -1,0 +1,11 @@
+<!doctype html><title>Shop</title><body>
+<header><button id="menu" aria-label="Open sidenav"><span class="icon">&#9776;</span></button>
+<button id="cart" aria-label="Show the shopping cart" onclick="document.getElementById('s').textContent='Basket open'"><span class="icon">&#128722;</span> 1</button></header>
+<nav id="side" hidden><a href="#h" onclick="document.getElementById('s').textContent='History shown'">History</a></nav>
+<main><h1>Products</h1>
+<div><h3>Apple Juice</h3><button>Add to Basket</button></div>
+<div><h3>Banana Juice</h3><button>Add to Basket</button></div>
+<div><h3>Basket Weave Hat</h3><button>Add to Basket</button></div>
+<p id="s">Shopping</p></main>
+<script>document.getElementById('menu').onclick = () => { document.getElementById('side').hidden = false; };</script>
+</body>

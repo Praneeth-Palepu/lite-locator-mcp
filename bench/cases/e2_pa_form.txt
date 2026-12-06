@@ -1,0 +1,11 @@
+Title: User fills every field of the practice form and submits
+Steps | Expected result
+1. Open https://practice-automation.com/form-fields/ | The Form Fields page is shown
+2. Type Ann Lee in the Name field | -
+3. Type pw12345x in the Password field | -
+4. Tick Milk and Coffee for the favorite drink | Milk and Coffee are ticked
+5. Select Yellow as the favorite color | Yellow is selected
+6. Choose Yes in the Do you have any siblings or Automation tool dropdown | The dropdown shows the chosen option
+7. Type ann.lee@example.com in the Email field | -
+8. Type Hello from the test in the Message field | -
+9. Click Submit | A popup says Message received!

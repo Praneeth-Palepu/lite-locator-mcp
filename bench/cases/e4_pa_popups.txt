@@ -1,0 +1,7 @@
+Title: User answers alert, confirm and prompt popups
+Steps | Expected result
+1. Open https://practice-automation.com/popups/ | The Popups page is shown
+2. Click Alert Popup and accept it | -
+3. Click Confirm Popup and accept it | The page shows OK it is!
+4. Click Confirm Popup and dismiss it | The page shows Cancel it is!
+5. Click Prompt Popup and type Zed then accept | The page shows Nice to meet you, Zed!

@@ -1,0 +1,12 @@
+<!doctype html><html><head><title>Step checkout</title>
+<style>.step.gone .body{display:none}</style></head><body>
+<h1>Checkout</h1>
+<div class="step" id="s1"><h2>Billing address</h2><div class="body"><input aria-label="City"><button onclick="go(1)">Continue</button></div></div>
+<div class="step gone" id="s2"><h2>Shipping address</h2><div class="body"><button onclick="go(2)">Continue</button></div></div>
+<div class="step gone" id="s3"><h2>Payment</h2><div class="body"><button onclick="go(3)">Continue</button></div></div>
+<p id="o"></p>
+<script>
+function go(n){ const cur=document.getElementById('s'+n); cur.querySelector('button').disabled=true;
+  setTimeout(()=>{ cur.classList.add('gone'); const nx=document.getElementById('s'+(n+1));
+    if(nx){ nx.classList.remove('gone'); } document.getElementById('o').textContent='Step '+n+' done'; }, 300); }
+</script></body></html>

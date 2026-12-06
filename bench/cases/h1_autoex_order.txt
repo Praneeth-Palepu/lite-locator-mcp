@@ -1,0 +1,12 @@
+Title: New shopper signs up, orders a top, pays and deletes the account
+Steps | Expected result
+1. Open https://www.automationexercise.com/ | The home page is shown
+2. Click Signup / Login | New User Signup! is shown
+3. Sign up with name Asha and email asha.1796560766n1@example.com | The Enter Account Information form is shown
+4. Choose title Mrs, password Passw0rd!23, date of birth 12 April 1990, first name Asha, last name Rao, address 12 MG Road, country India, state Karnataka, city Bengaluru, zipcode 560001 and mobile number 9876543210, then click Create Account | Account Created! is shown
+5. Click Continue | Logged in as Asha is shown in the top menu
+6. Add Blue Top to the cart and open the cart | The cart lists Blue Top
+7. Proceed to checkout | The order review lists Blue Top and the delivery address shows Asha Rao
+8. Enter the comment Please deliver after 6 pm and click Place Order | The payment form is shown
+9. Pay with name on card Asha Rao, card number 4111111111111111, CVC 123 and expiry 12 / 2030, then confirm the order | Order Placed! is shown
+10. Click Delete Account | Account Deleted! is shown

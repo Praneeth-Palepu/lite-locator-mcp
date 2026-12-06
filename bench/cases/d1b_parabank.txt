@@ -1,0 +1,21 @@
+Title: Customer registers, opens a savings account and transfers funds
+Steps | Expected result
+1. Open https://parabank.parasoft.com/parabank/register.htm | The Register form is shown
+2. Type Ann in the First Name field | -
+3. Type Lee in the Last Name field | -
+4. Type 12 Main Street in the Address field | -
+5. Type Madrid in the City field | -
+6. Type Madrid in the State field | -
+7. Type 28001 in the Zip Code field | -
+8. Type 5551234567 in the Phone # field | -
+9. Type 123-45-6789 in the SSN field | -
+10. Type annlee0612b in the Username field | -
+11. Type pw12345x in the Password field | -
+12. Type pw12345x in the Confirm field | -
+13. Click Register | The page shows Your account was created successfully
+14. Click Open New Account | The Open New Account form is shown
+15. Choose SAVINGS as the type of account | -
+16. Click Open New Account | The page shows Account Opened!
+17. Click Transfer Funds | The Transfer Funds form is shown
+18. Type 50 in the Amount field | -
+19. Click Transfer | The page shows Transfer Complete!

@@ -1,0 +1,9 @@
+Title: Guest buys two of the $35 Happy Ninja hoodie and places a cash-on-delivery order
+Steps | Expected result
+1. Open https://cms.demo.katalon.com/ | The Katalon Shop product list is shown
+2. Open the Happy Ninja that costs $35.00 | Its product page shows Happy Ninja at $35.00
+3. Add it to the cart and open the cart | The cart lists Happy Ninja at $35.00
+4. Change the quantity to 2 and update the cart | The cart subtotal is $70.00
+5. Proceed to checkout | The Billing details form is shown
+6. Fill billing details: first name Asha, last name Rao, country India, street address 12 MG Road, town / city Bengaluru, state Karnataka, PIN code 560001, phone 9876543210, email asha.rao@example.com | -
+7. Place the order with Cash on delivery | Thank you. Your order has been received. is shown

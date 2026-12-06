@@ -12,6 +12,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -26,13 +27,40 @@ def planner(name):
         def llm(prompt):
             for _ in range(3):
                 try:
-                    out = claude(prompt, "haiku")[0]
+                    out, use = claude(prompt, "haiku")
+                    llm.usage.append(use)       # real tokens of this call (input incl. cache, output)
                     return re.sub(r"^```(?:json)?\s*|\s*```\s*$", "", out.strip())
                 except Exception:
                     time.sleep(5)
             raise RuntimeError("planner failed")
+        llm.usage = []
         return llm
-    raise SystemExit(f"unknown planner {name!r} (haiku)")
+    if name in ("haiku-raw", "sonnet-raw"):
+        model = name.split("-")[0]
+        # what a user of the library gets with a plain API client: no Claude Code system prompt, no hidden thinking
+        import os
+
+        def llm(prompt, system=None):
+            for _ in range(3):
+                with tempfile.TemporaryDirectory() as cwd:
+                    p = subprocess.run(["claude", "-p", "--model", model, "--strict-mcp-config", "--setting-sources", "",
+                                        "--tools", "", "--no-session-persistence", "--output-format", "json",
+                                        "--system-prompt", system or "You are a helpful assistant."],
+                                       input=prompt, capture_output=True, text=True, cwd=cwd, timeout=900,
+                                       env=dict(os.environ, MAX_THINKING_TOKENS="0"))
+                try:
+                    d = json.loads(p.stdout)
+                    u = d.get("usage", {})
+                    llm.usage.append({"in": u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
+                                      + u.get("cache_read_input_tokens", 0), "out": u.get("output_tokens", 0),
+                                      "cache_read": u.get("cache_read_input_tokens", 0), "usd": d.get("total_cost_usd") or 0})
+                    return re.sub(r"^```(?:json)?\s*|\s*```\s*$", "", d.get("result", "").strip())
+                except Exception:
+                    time.sleep(5)
+            raise RuntimeError("planner failed")
+        llm.usage = []
+        return llm
+    raise SystemExit(f"unknown planner {name!r} (haiku, haiku-raw)")
 
 
 def replay(spec, cwd):
@@ -71,11 +99,15 @@ def main():
     ap.add_argument("--gap", type=float, default=20)
     ap.add_argument("--compare", nargs=2)
     ap.add_argument("--segment", action="store_true", help="TestRunner(segment_heal=True)")
+    ap.add_argument("--script-check", default=None, help="TestRunner(script_check=...): folder with @playwright/test")
+    ap.add_argument("--memory", default=None, help="TestRunner(memory=...): folder for the per-site memory")
+    ap.add_argument("--explore", type=int, default=0, help="TestRunner(explore=N): rounds of self-healing by reasoning")
     a = ap.parse_args()
     if a.compare:
         return compare(*a.compare)
     from playwright.sync_api import sync_playwright
 
+    from elem_rank.runner import _takes_system
     from lite_locator.runner import TestRunner
     urls = json.loads((HERE / "cases.json").read_text())
     names = [c for c in (a.cases.split(",") if a.cases else urls)]
@@ -84,31 +116,38 @@ def main():
     llm = planner(a.planner)
     for n in names:
         t0, calls = time.time(), {}
+        u0 = len(getattr(llm, "usage", []))
 
         log = []
 
-        def counted(p):
+        def counted(p, system=None):
             calls["n"] = calls.get("n", 0) + 1
             kind = "plan" if p.startswith("Convert") else "repair" if p.startswith("A test runner is running") else "other"
             calls[kind] = calls.get(kind, 0) + 1
-            r = llm(p)
+            r = llm(p, system=system) if system and _takes_system(llm) else llm((p + "\n\nHow to work:\n" + system) if system else p)
             log.append(dict(kind=kind, prompt=p, answer=r))
             return r
         with sync_playwright() as p:
             b = p.chromium.launch(headless=True)
-            res = TestRunner(counted, base_url=urls[n], segment_heal=a.segment).run(b.new_page(), (HERE / "cases" / f"{n}.txt").read_text())
+            res = TestRunner(counted, base_url=urls[n], segment_heal=a.segment, explore=a.explore,
+                             **({'script_check': a.script_check} if a.script_check else {}),
+                             **({'memory': a.memory} if a.memory else {})).run(b.new_page(), (HERE / "cases" / f"{n}.txt").read_text())
             b.close()
         spec = out / f"{n}.spec.js"
         spec.write_text(res.spec("bench"))
         ok = bool(res.passed)
         rep = replay(spec.resolve(), a.pw) if (a.replay and ok) else None
         row = dict(case=n, runner_pass=ok, replay=rep, **{"pass": ok and rep is not False}, seconds=round(time.time() - t0),
-                   llm_calls=calls.get("n", 0), events=res.events[:12],
+                   llm_calls=calls.get("n", 0), events=res.events[:12] + res.events[-4:],
                    failed=[(x["step"], x["info"][:160]) for x in res.log if not x["ok"]])
         row["llm_by_kind"] = {k: v for k, v in calls.items() if k != "n"}
+        use = getattr(llm, "usage", [])[u0:]
+        row["tokens_in"], row["tokens_out"] = sum(x["in"] for x in use), sum(x["out"] for x in use)
+        row["tokens_cache_read"] = sum(x.get("cache_read", 0) for x in use)
+        row["cost_usd_equiv"] = round(sum(x.get("usd", 0) for x in use), 4)
         (out / f"{n}.json").write_text(json.dumps(row, indent=1))
         (out / f"{n}.calls.json").write_text(json.dumps(log, indent=1))
-        print(f"{n:12} pass={row['pass']} runner={ok} replay={rep} {row['seconds']}s llm={row['llm_calls']} {row['llm_by_kind']}", flush=True)
+        print(f"{n:12} pass={row['pass']} runner={ok} replay={rep} {row['seconds']}s llm={row['llm_calls']} {row['llm_by_kind']} tok_in={row['tokens_in']} tok_out={row['tokens_out']}", flush=True)
         time.sleep(a.gap)
 
 

@@ -1,0 +1,12 @@
+Title: New user signs up, adds a contact, edits it and deletes it
+Steps | Expected result
+1. Open https://thinking-tester-contact-list.herokuapp.com/ | The Contact List App login page is shown
+2. Click Sign up | The Add User form is shown
+3. Sign up as Asha Rao with email asha.1796542525s1@example.com and password Passw0rd!23 | The Contact List page is shown
+4. Click Add a New Contact | The Add Contact form is shown
+5. Enter first name Ravi, last name Kumar, date of birth 1990-04-12, email ravi.kumar@example.com, phone 8005551234 and city Pune | -
+6. Submit the contact | The contact list shows Ravi Kumar with ravi.kumar@example.com
+7. Open the contact Ravi Kumar | The Contact Details page shows Ravi Kumar
+8. Click Edit Contact and change the city to Mumbai, then submit | The Contact Details page shows Mumbai
+9. Click Delete Contact and confirm the deletion | The Contact List page no longer shows Ravi Kumar
+10. Click Logout | The login page is shown

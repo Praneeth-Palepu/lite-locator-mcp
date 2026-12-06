@@ -1,0 +1,14 @@
+Title: Shopper orders a jacket in the Polymer shop
+Steps | Expected result
+1. Open https://shop.polymer-project.org/ | The SHOP home page is shown
+2. Click Men's Outerwear | The Men's Outerwear list is shown
+3. Open the first product in the list | The product page is shown
+4. Choose a size in the size dropdown | -
+5. Click Add to Cart | The cart shows one item
+6. Click the cart button | The cart page is shown
+7. Click Checkout | The checkout form is shown
+8. Type ann@example.com in the Email field | -
+9. Type 5551234567 in the Phone field | -
+10. Type 12 Main Street in the Address field | -
+11. Type Madrid in the City field | -
+12. Type 28001 in the Zip Code field | -

@@ -1,0 +1,12 @@
+Title: New customer registers, signs in, buys an angelfish and gets the order confirmed
+Steps | Expected result
+1. Open https://petstore.octoperf.com/ | Welcome to JPetStore 6 is shown
+2. Click Enter the Store | The store catalog with its pet categories is shown
+3. Click Sign In, then click Register Now! | The new account form is shown
+4. Register with user ID asha1796563119o2, new password Passw0rd!23 (repeat it), first name Asha, last name Rao, email asha.1796563119o2@example.com, phone 9876543210, address 1 12 MG Road, city Bengaluru, state Karnataka, zip 560001 and country India, then save the account information | -
+5. Sign in with user ID asha1796563119o2 and password Passw0rd!23 | Sign Out is shown in the top menu
+6. Open the Fish category, then the Angelfish product | The Angelfish items are listed
+7. Add the Large Angelfish to the cart | The shopping cart lists Large Angelfish
+8. Proceed to checkout | The payment details form is shown
+9. Continue | The order to confirm is shown with the billing address of Asha Rao
+10. Confirm the order | Thank you, your order has been submitted. is shown

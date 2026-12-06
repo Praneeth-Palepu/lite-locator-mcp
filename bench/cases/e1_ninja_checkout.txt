@@ -1,0 +1,21 @@
+Title: Guest shopper searches a phone and checks out
+Steps | Expected result
+1. Open https://tutorialsninja.com/demo/ | The Your Store home page is shown
+2. Type iPhone in the search box and press the search button | iPhone is listed in the results
+3. Click ADD TO CART on the iPhone | The page shows Success: You have added iPhone to your shopping cart
+4. Open the Shopping Cart page | The cart lists iPhone
+5. Click Checkout | The Checkout page is shown
+6. Choose Guest Checkout and click Continue | The Billing Details section is open
+7. Type Ann in the First Name field | -
+8. Type Lee in the Last Name field | -
+9. Type ann.lee@example.com in the E-Mail field | -
+10. Type 5551234567 in the Telephone field | -
+11. Type 12 Main Street in the Address 1 field | -
+12. Type Madrid in the City field | -
+13. Type 28001 in the Post Code field | -
+14. Choose Spain in the Country dropdown | Spain is selected
+15. Choose Madrid in the Region / State dropdown | Madrid is selected
+16. Click Continue in the Billing Details section | The Delivery Method section is open
+17. Click Continue in the Delivery Method section | The Payment Method section is open
+18. Tick the terms and conditions checkbox and click Continue | The Confirm Order section is open
+19. Click Confirm Order | The page shows Your order has been placed!

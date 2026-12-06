@@ -1,0 +1,11 @@
+Title: New shopper creates an account, buys a speaker with SafePay and signs out
+Steps | Expected result
+1. Open https://www.advantageonlineshopping.com/ | The Advantage shop home page is shown
+2. Open the user menu in the header and click Create New Account | The Create Account form is shown
+3. Create the account with username a1796563813o2, email a1796563813o2@example.com, password Passw0rd1 (confirm it), first name Asha, last name Rao, phone number 9876543210, country India, city Bengaluru, address 12 MG Road, state Karnataka and postal code 560001, agree to the conditions of use and register | The username a1796563813o2 is shown in the header
+4. Open the Speakers category | The speakers are listed
+5. Open the first speaker in the list and add it to the cart | The cart in the header shows 1 item
+6. Open the cart and click Checkout | The order payment page shows the shipping details of Asha Rao
+7. Click Next | The payment method choice is shown
+8. Pay with SafePay using username a1796563813o2 and password Passw0rd1, then click Pay Now | Thank you for buying with Advantage is shown
+9. Sign out from the user menu | The username a1796563813o2 is no longer shown in the header

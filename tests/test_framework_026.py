@@ -42,7 +42,9 @@ def test_count_by_role_still_works(page, site):
     assert res.passed, res.log
 
 
-def test_a_repair_that_does_nothing_is_not_accepted_and_the_next_round_sees_why(page, site):
+def test_a_repair_that_does_nothing_is_caught_by_its_check_and_the_next_round_sees_why(page, site):
+    """No visible change does not fail the click by itself: the repair's own check fails, and the next round is shown
+    that the click had no visible effect."""
     shows = {"step": "Click Show text", "op": "click", "target": "Show text"}
     noop = {"diagnosis": "try Noop", "decision": "steps", "steps": [
         {"step": "Click Noop", "op": "click", "target": "Noop"},
@@ -54,7 +56,7 @@ def test_a_repair_that_does_nothing_is_not_accepted_and_the_next_round_sees_why(
                                                       "value": "Revealed text"}], [noop, real],
                    case="Click Show text\nVerify Revealed text")
     assert len(llm.prompts) == 2, len(llm.prompts)
-    assert "changed nothing" in llm.prompts[1] and "concluded: try Noop" in llm.prompts[1]
+    assert "No visible effect" in llm.prompts[1] and "concluded: try Noop" in llm.prompts[1]
     assert res.passed, res.log
 
 

@@ -1,0 +1,8 @@
+<!doctype html><title>Popups</title><body><h1>Popups</h1>
+<button onclick="document.getElementById('m').hidden=false">Open popup</button>
+<div id="m" role="dialog" aria-label="Notice" hidden><p>A notice popup</p></div>
+<p id="s">Popup closed</p>
+<script>
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { document.getElementById('m').hidden = true;
+  document.getElementById('s').textContent = 'Closed with Escape'; } });
+</script></body>

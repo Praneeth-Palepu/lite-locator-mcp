@@ -1,0 +1,9 @@
+Title: Customer registers, filters the catalog to electronics, adds the iPhone, removes it from the cart and signs out
+Steps | Expected result
+1. Open https://rahulshettyacademy.com/client/ | The Log in form is shown
+2. Click Register here and register with first name Ravi, last name Kumar, email ravi.1796570746o@example.com, phone number 9123456780, occupation Student, gender Male, password Passw0rd!45 (confirm it), tick I am 18 year or Older and click Register | Account Created Successfully is shown
+3. Log in with email ravi.1796570746o@example.com and password Passw0rd!45 | The product list is shown
+4. Tick the electronics category in the filters | The product list shows IPHONE 13 PRO and not ZARA COAT 3
+5. Add IPHONE 13 PRO to the cart and open the cart | My Cart lists IPHONE 13 PRO
+6. Remove IPHONE 13 PRO from the cart | The cart has no products
+7. Sign out | The Log in form is shown

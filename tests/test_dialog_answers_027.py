@@ -38,7 +38,7 @@ def test_dialog_steps_the_planner_wrote_fold_into_the_click_that_opened_them():
              c("Click Launch confirm", "Launch confirm button"),
              c("Dismiss the confirm dialog", "Cancel button of the confirm dialog"),
              c("Click Launch prompt", "Launch prompt button"),
-             {"step": "Type Zed in the prompt dialog", "op": "type", "target": "text field of the prompt dialog", "value": "Zed"},
+             {"step": "Type Zed in the prompt dialog", "op": "type", "target": "text field of the prompt dialog", "value": "Zed"},  # noqa: E501
              c("Accept the prompt dialog", "OK button of the prompt dialog"),
              c("Click Launch modal", "Launch modal button"), c("Click Close", "Close button")]
     got = [x["step"] for x in _fold_dialog_steps(steps)]
@@ -59,5 +59,5 @@ def test_select_with_a_radio_caption_as_value_checks_that_radio(page, site):
                     return line.split(".")[0]
             return "0"
         return "{}"
-    res = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0, restart=False, replan=0).run(page, "c", steps=steps)
+    res = TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0, restart=False, replan=0).run(page, "c", steps=steps)  # noqa: E501
     assert res.passed, res

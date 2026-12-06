@@ -189,7 +189,7 @@ def test_value_from_the_case_is_still_asserted(page, site):
     assert not res.passed
 
 
-def test_replan_that_restarts_from_the_top_is_trimmed(page, site):
+def test_replan_that_restarts_from_the_top_runs_as_written(page, site):
     first = [{"step": "Open", "op": "open", "value": f"{site}/wrong.html"},
              {"step": "Click Search products", "op": "click", "target": "Search products"},
              {"step": "Click Nothing here", "op": "click", "target": "Nothing here"}]
@@ -205,7 +205,7 @@ def test_replan_that_restarts_from_the_top_is_trimmed(page, site):
             return "1"
     res = TestRunner(L([]), wait=1, settle=1.0, replan=1, backtrack=0).run(page, "case")
     assert res.passed and page.url.endswith("gadget.html"), why(res)          # healed: the failed try is not in the script
-    assert sum(x["op"] == "open" for x in res.log) == 1       # the site was not opened again
+    assert sum(x["op"] == "open" for x in res.log) == 2       # the model chose to start over: the runner did so
     assert "test.fixme" not in res.spec("t") and "NOT RECORDED" not in res.spec("t")
 
 

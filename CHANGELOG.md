@@ -2,6 +2,49 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## 0.3.2 (2026-12-06)
+**Why:** blind runs on new sites showed the runner overruling the model: it rewrote, dropped or re-searched the steps a
+repair wrote, failed clicks for "no visible change" and kept dead locators. This release makes one general rule: on a
+failure the runner does what the model's repair says, as written. Nothing here knows any site.
+- **Repairs run as written.** No runner rule rewords, retypes or drops a repair step; a step written again is done again;
+  a repair may start over from `open`. A step may carry `"element": N` (a numbered candidate) and that element is used.
+  The one refusal left (a check that would expect something other than the case states) is explained to the model.
+- **Facts, not recipes.** The repair prompt carries the evidence and "experience from earlier runs on other sites" from a
+  catalogue of 30 page patterns (`patterns.json`), and no fixed recipe. An optional library system prompt
+  (`TestRunner(system=...)`) goes with the planning and repair calls only.
+- **A click with no visible change is not a failure.** The model may re-pick once; if nothing fits better the click
+  stands and the next check decides.
+- **Honesty guard compares the claim.** "The sign-in page is shown" claims a page, not an address, so a repair may
+  correct a URL part; "signin" / "sign-in" are the same claim; an address the case writes is still held.
+- **Fresh sign-up data.** A restart, the replay and the exported script register a new email / username each time (the
+  script defines `RUN` and uses it everywhere the value appears, checks included).
+- **Sturdier scripts.** Icon-font names (`<icon> Cart`) match by the whole name, not a loose match an ad also fits;
+  a button with hidden twins (a step checkout's Continue) is exported as the enabled, visible one.
+- Also: segment healing, dialogs answered by a key (Escape / Enter after a dialog click), Yes/No values in dropdowns,
+  targets scoped to a form ("Email field of the Sign up form"), a model-written target is searched by its own words.
+- **A run passes only when its script passes** (`script_check`): the exported script is run on its own with Playwright
+  Test; a failure goes back to the model once with the script and its error, and fails the run if it fails again.
+- **A field's place is not its name:** "City field of the Billing Address form" no longer needs "Billing Address" in the
+  field's own name, so the model is not asked about every field of a form. A repair's page address is no longer
+  rewritten; an absence
+  check repaired in a narrower place (cart rows, not a removal notice) is the same claim, "not there" never becomes
+  "there"; a check repair with no check runs, followed by the case's check; a retarget on a text check is used.
+- **No wait for "network idle" after an action** (shops with analytics never reach it): a new document, then the
+  page's own change.
+- **Live reasoning** (`narrate=True`) and **memory per site** (`memory=True`, opt-in) with guards: used only when the
+  remembered element is among the step's matches; ambiguous step kinds never; a failing one is forgotten at once.
+- `res.script`: "passed", "failed: …" or "not checked: …" for the exported script. Fresh sign-up data keeps the original length; the model checks only what the case says.
+**Honest results:** three-way test on 5 cases on 3 sites none of the tools had seen, all on the same LLM, pass = the
+final script passes on its own: Playwright's own Test Agents (generator + healer) 5/5 at USD 0.16–0.43 and 69–143 s
+per case; lite-locator 0.3.2 4/5 at USD 0.05–0.28 (mostly ~0.05) and 101–435 s; 0.3.1 2/5. Playwright's agents are
+more accurate on this set and faster; lite-locator is about 4–7x cheaper. The address, absence-check, field-scope and waiting
+changes above were written after that run and are not yet measured. Two of our own cases were dropped for all tools
+because the site could not do what they asked (a filter that does not filter, form fields the site lacks).
+Checked: each change proved by a test that fails with the change undone (36 audited; three search changes that
+no test could prove were taken out again) (tests/test_follow_model_028.py,
+tests/test_generic_029.py, test_generic_030.py, test_script_check_030.py, test_memory_031.py, test_target_032.py,
+test_speed_032.py); full suite; see ci/reports/0.3.2.md.
+
 ## 0.3.1 (2026-12-04)
 **Why:** the 0.3.0 package description on PyPI said nothing about 0.3.0. Documentation only, no code change: README now
 describes the repair moves, the restart fallback and the honest 0.3.0 results (long complex flows on new sites about

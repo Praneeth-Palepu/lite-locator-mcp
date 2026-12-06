@@ -1,0 +1,379 @@
+[
+ {
+  "id": "dialog-answer",
+  "layer": "plan",
+  "when": [
+   "\\b(alert|confirm(ation)?|prompt|pop-?up|dialog)\\b",
+   "\\b(accept|dismiss|cancel|decline)\\b"
+  ],
+  "plan": "A browser dialog (alert, confirm, prompt) is not part of the page: never write a step that clicks its OK or Cancel, and never press Enter or Escape for it. Say the answer in the click that opens it: 'Click Launch confirm and dismiss it', 'Click Launch prompt and type Zed then accept'. The default is accept. Then check the text the page shows.",
+  "evidence": "dialog pages on two sites: planner wrote 'press Escape' or 'click OK of the dialog'; the runner accepted every dialog, 16 calls, fail.",
+  "runner": "_dialog_answer, _fold_dialog_steps (clicks, typing, and a press of Escape = dismiss / Enter = accept; with no browser dialog the key is pressed on the page)",
+  "fixture": "tests/pages/dialogs.html",
+  "test": "tests/test_dialog_answers_027.py"
+ },
+ {
+  "id": "radio-caption",
+  "layer": "plan",
+  "when": [
+   "\\b(radio|gender|sex|education|level|plan|option|choose|select)\\b.*\\b(as|for)\\b",
+   "\\bradio\\b"
+  ],
+  "plan": "Choices shown as radio buttons or checkboxes carry their text beside the input, not as a name: plan them as check (target '<caption> radio button'), not select. select is only for real dropdowns. A step 'Select College as the education level' on a page with radios means: check the College radio.",
+  "evidence": "complete-form page: radios 'High School / College / Grad School' have no accessible name; select op found no combobox, 17 calls, fail.",
+  "runner": "_radio_for turns such a select into a check; hits carry the caption in 'near:'",
+  "fixture": "tests/pages/radioselect.html",
+  "test": "tests/test_dialog_answers_027.py"
+ },
+ {
+  "id": "two-similar-forms",
+  "layer": "plan",
+  "when": [
+   "\\b(register|registration|sign ?up|create (an )?account)\\b",
+   "\\b(log ?in|sign ?in|username|password)\\b"
+  ],
+  "plan": "When a page has a login panel and a registration form (both have Username and Password), name the form in the target: 'Username field in the registration form'. The first field with that label may belong to the login panel.",
+  "evidence": "bank demo: username and password typed into the login panel at the side; Register submitted empty.",
+  "runner": "healer reads the accessibility tree grouped by form and fills the registration fields by their own names",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "page-title-expectation",
+  "layer": "plan",
+  "when": [
+   "\\bpage is (shown|displayed|open)\\b",
+   "\\b(home|landing) page\\b",
+   "\\bis shown\\b"
+  ],
+  "plan": "'The X page is shown' names a page, not text on it. Check the address (verify_url with a part of the path) or a heading the case states; never copy a descriptive phrase from the case ('the jQuery dropdown search page') as text to find, and do not search the body for a title that only appears in the browser tab.",
+  "evidence": "three sites: 'Your Store home page is shown' (title only), 'jQuery dropdown search page' (phrase on no page): the check failed on a correct page and cost 3 repairs and a restart.",
+  "runner": "repair may rewrite a verify value back to the case wording (known gap)",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "visual-expectation",
+  "layer": "plan",
+  "when": [
+   "\\b(highlight(ed)?|coloured|colored|red|green|blue|bold|greyed|grayed|looks?|appears? selected|strikethrough)\\b"
+  ],
+  "plan": "A look (highlighted, red, bold) cannot be read from the page structure. Check what the markup says about it: a 'Selected' mark, aria-selected or checked, a count, a summary line ('2 nights', 'total'). If the case gives only a colour, plan the check on the state it stands for.",
+  "evidence": "booking calendar: 'nights are highlighted' was planned as a count of 2 highlighted elements, found 0, 55 calls; the accessibility tree held 'Selected' and '£100 x 1 nights'.",
+  "runner": "healer is shown the full accessibility tree in its first round",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "custom-dropdown",
+  "layer": "plan",
+  "when": [
+   "\\b(dropdown|drop-down|select2|combo ?box|multi-?select|searchable)\\b",
+   "\\bsearch for\\b.*\\b(in|within)\\b"
+  ],
+  "plan": "Searchable and styled dropdowns (select2, chosen, combo boxes) hide the real <select> and show a widget: click the widget to open it, type in the search box that appears inside the open list, then click the option. Never fill or select the hidden element. A page can hold several such widgets: name the one.",
+  "evidence": "jQuery dropdown page: fill hit the hidden select, 'not an input'; the healer found .select2-container--open .select2-search__field; 98 calls.",
+  "runner": "custom dropdown path for non-SELECT; healer",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "autocomplete",
+  "layer": "plan",
+  "when": [
+   "\\b(autocomplete|auto-complete|suggestions?|type-?ahead|search as you type|start typing)\\b"
+  ],
+  "plan": "Autocomplete: type a few letters with real key presses (type_keys), then click the wanted option in the suggestion list, then check the field holds the full chosen value. Do not expect the list text to be fixed.",
+  "evidence": "country picker: script waited on an invented 'suggestions in the list' phrase and failed in replay.",
+  "runner": "type_keys op; failed count attempts leave no script line",
+  "fixture": "tests/pages/",
+  "test": ""
+ },
+ {
+  "id": "date-and-calendar",
+  "layer": "plan",
+  "when": [
+   "\\b(calendar|date picker|datepicker|check-?in|check-?out|nights?|select (a )?date)\\b"
+  ],
+  "plan": "Date inputs: type the date in the field's own format (read the placeholder or the page's example). Calendars: click the day numbers; to extend a range click the later day. Verify with the summary the page shows (nights, price, the date fields), never a colour.",
+  "evidence": "booking calendar, date picker pages.",
+  "runner": "none specific",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "rows-share-ids",
+  "layer": "script",
+  "when": [
+   "\\b(todo|task|list|row|rows|table|cart|items?)\\b"
+  ],
+  "plan": "Rows of a list or table share ids, test ids and button names. Name the row ('the Delete button in the row of Walk the dog', 'the checkbox of Buy milk'); check counts and names, not a single repeated id.",
+  "evidence": "todo list: a wait on the shared title test id matched 1 row while recording, 3 in replay.",
+  "runner": "script waits skip ids inside rows",
+  "fixture": "tests/pages/",
+  "test": ""
+ },
+ {
+  "id": "filters-pagers",
+  "layer": "plan",
+  "when": [
+   "\\b(filter|active|completed|next page|previous|page [0-9]|pagination|pager|load more|sort(ed)?|ascending|descending)\\b"
+  ],
+  "plan": "Filters, pagers and sorting: click the control by its exact text, then check which items are listed or not listed (names), not that 'something changed'. Pagers: check the first item changed. Sorting: read the first and last values, not an arrow.",
+  "evidence": "todo filters, table pagers, product pagers.",
+  "runner": "content-based pager checks",
+  "fixture": "tests/pages/contentpager.html",
+  "test": "tests/test_segments_027.py"
+ },
+ {
+  "id": "late-content",
+  "layer": "plan",
+  "when": [
+   "\\b(loading|spinner|slow|delay|wait(s|ing)?|after \\d+ seconds?|appears? (after|later))\\b"
+  ],
+  "plan": "Content that arrives late: add a wait for the text that says it is done ('wait for 15'), never a fixed pause; the next step must not be planned before the signal.",
+  "evidence": "slow calculator, late fields.",
+  "runner": "wait op, DOM-quiet retry before 'no matching element'",
+  "fixture": "tests/pages/latefield.html",
+  "test": "tests/test_segments_027.py"
+ },
+ {
+  "id": "application-error",
+  "layer": "repair",
+  "when": [
+   "internal error",
+   "an error (has )?occurred",
+   "500",
+   "something went wrong",
+   "service unavailable"
+  ],
+  "plan": "A server error page ('An internal error has occurred') is the application failing, not the test: stop and report it as the application's error with the text; do not repair around it.",
+  "evidence": "bank demo: open-account page answered with an internal error after a healed registration.",
+  "runner": "none (diagnosis only)",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "icon-controls",
+  "layer": "plan",
+  "when": [
+   "\\b(icon|cart|basket|hamburger|menu button|close|trash|bin|gear|×|✕)\\b"
+  ],
+  "plan": "Icon-only controls have no text: name them by what they do and where ('cart link in the header', 'close button of the modal', 'delete icon in the row of X').",
+  "evidence": "shadow-DOM shop with icon-only links.",
+  "runner": "finder indexes icon names and title attributes",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "modals",
+  "layer": "plan",
+  "when": [
+   "\\b(modal|overlay|lightbox|cookie banner|consent banner|popup window)\\b"
+  ],
+  "plan": "A modal's controls exist only after it is opened: open it in its own step, act inside, then check it is closed by the absence of its text. A cookie or consent banner is dismissed first only if it covers the page.",
+  "evidence": "launch-modal page, order forms.",
+  "runner": "unblock ladder",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "repeated-buttons",
+  "layer": "plan",
+  "when": [
+   "\\badd to cart\\b",
+   "\\bremove\\b",
+   "\\bdelete\\b",
+   "\\b(product|item|card)s?\\b"
+  ],
+  "plan": "Repeated buttons (Add to cart, Remove, Delete) belong to a card or row: always name the item ('Add to cart of Sauce Labs Backpack', 'Delete the Samsung galaxy s6 from the cart'). Without the name the first one is taken.",
+  "evidence": "many shops.",
+  "runner": "card-scoped locators",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "dependent-dropdowns",
+  "layer": "plan",
+  "when": [
+   "\\b(country|state|region|province|city|county)\\b.*\\b(country|state|region|province|city|county)\\b"
+  ],
+  "plan": "Dependent dropdowns (country then region): choose the parent first, give the child list a moment to fill, then choose the child; a region that is not in the list means the parent was not applied.",
+  "evidence": "guest checkout form.",
+  "runner": "select retries until the option exists",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "step-checkout",
+  "layer": "plan",
+  "when": [
+   "\\b(checkout|billing|delivery|payment|shipping|continue|next)\\b"
+  ],
+  "plan": "Step-by-step checkouts (accordion sections) have a Continue button in each section: write 'Click Continue in the Billing Details section' and check the next section is open before filling it. Tick 'terms and conditions' before the last Continue.",
+  "evidence": "guest checkout: 19 steps, several Continue buttons.",
+  "runner": "section scoping by heading",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "registration-state",
+  "layer": "plan",
+  "when": [
+   "\\b(register|sign ?up|create (an )?account|new user)\\b"
+  ],
+  "plan": "Registering creates state on the site: a username that already exists is rejected ('already exists'). Use the case's data; if the page rejects it as taken, report that as the data's problem, not a locator problem.",
+  "evidence": "bank demo, account sites.",
+  "runner": "none",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "new-tab",
+  "layer": "plan",
+  "when": [
+   "\\b(new tab|new window|opens in|another tab|switch to)\\b"
+  ],
+  "plan": "A link that opens a new tab or window: click it, then switch_tab (last) before acting; close_tab and switch_tab (first) to return.",
+  "evidence": "window practice pages.",
+  "runner": "switch_tab/close_tab ops",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "frames-shadow",
+  "layer": "plan",
+  "when": [
+   "\\b(iframe|frame|shadow|embedded)\\b"
+  ],
+  "plan": "Content in iframes and shadow DOM is reached by role and name like any other: do not plan frame-switching steps.",
+  "evidence": "shadow-DOM shop, frame pages.",
+  "runner": "frame-aware finder, shadow-piercing locators",
+  "fixture": "tests/pages/frames.html",
+  "test": ""
+ },
+ {
+  "id": "counts",
+  "layer": "plan",
+  "when": [
+   "\\b(\\d+|one|two|three|four|five|no) (items?|rows?|results?|products?|buttons?|links?|entries)\\b",
+   "\\bcount|number of\\b"
+  ],
+  "plan": "A count names what is counted ('3 rows in the cart table', '2 Delete buttons') and the number comes from the case; do not invent a number or a group name.",
+  "evidence": "count steps failing with 'found 0' on made-up phrases.",
+  "runner": "group matcher; failed counts leave no script line",
+  "fixture": "tests/pages/countrows.html",
+  "test": ""
+ },
+ {
+  "id": "grounded-values",
+  "layer": "plan",
+  "when": [
+   ".*"
+  ],
+  "plan": "Every typed value and every expected text must come from the case. If the case gives none, plan the check as 'shown' without a made-up value; never write a username, email, date or message the case does not contain.",
+  "evidence": "planner-invented expectations on many sites.",
+  "runner": "_complete accepts only values the case states",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "messages-after-action",
+  "layer": "plan",
+  "when": [
+   "\\b(message|success|successful|confirmation|thank you|toast|notification|error message|alert)\\b"
+  ],
+  "plan": "A message after an action (success, error, toast) is checked in the step right after the action, with the exact words the case gives; toasts disappear after a few seconds.",
+  "evidence": "submit and add-to-cart popups.",
+  "runner": "script waits for the popup or status text",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "reset-clear",
+  "layer": "plan",
+  "when": [
+   "\\b(reset|clear|empty)\\b"
+  ],
+  "plan": "After Reset or Clear, check each field is empty (verify_value with an empty value) before typing again.",
+  "evidence": "contact form with reset.",
+  "runner": "empty-value checks",
+  "fixture": "tests/pages/clearme.html",
+  "test": ""
+ },
+ {
+  "id": "drag-slider-upload",
+  "layer": "plan",
+  "when": [
+   "\\b(drag|drop|slider|range|upload|file)\\b"
+  ],
+  "plan": "Drag and drop: drag(target, value=where to drop). Sliders: drag or press arrow keys, then check the shown value. Upload: upload(target=the file input, value=path); the file input may be hidden.",
+  "evidence": "drag and upload pages.",
+  "runner": "drag, upload ops",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "cross-page-state",
+  "layer": "plan",
+  "when": [
+   "\\b(cart|basket|wish ?list|checkout|order)\\b"
+  ],
+  "plan": "State carried across pages (cart, order): after moving to another page check what the case says that page must hold (the cart lists the product, the badge shows the count), then continue from that page.",
+  "evidence": "shops.",
+  "runner": "segments end at a check and the next one starts from the page it left",
+  "fixture": "tests/test_segments_027.py",
+  "test": "tests/test_segments_027.py"
+ },
+ {
+  "id": "hover-menus",
+  "layer": "plan",
+  "when": [
+   "\\b(hover|mouse over|mega ?menu|submenu|tooltip)\\b"
+  ],
+  "plan": "Menus that open on hover: hover the opener in its own step, then click the item; the item exists only while the pointer is over the menu.",
+  "evidence": "menu pages.",
+  "runner": "hover op",
+  "fixture": "",
+  "test": ""
+ },
+ {
+  "id": "state-word-on-a-dropdown",
+  "layer": "plan",
+  "when": [
+   "\\b(yes|no|on|off|selected)\\b",
+   "\\b(drop-?down|select|combo|option|field)\\b"
+  ],
+  "plan": "'Yes', 'On', 'Selected' are a checked state only of a checkbox, radio or switch. For a dropdown or a field they are the value it shows: verify_value with the dropdown as target and the option's own text as value.",
+  "evidence": "a form check 'the sports dropdown shows Yes' was checked as a checkbox state; it failed although the dropdown showed Yes, 3 runs of 3.",
+  "runner": "_verify_state treats yes/on/selected as a state only for checkbox/radio/switch targets or when no dropdown offers that option",
+  "fixture": "tests/pages/yesdropdown.html",
+  "test": "tests/test_follow_model_028.py"
+ },
+ {
+  "id": "scope-in-the-target",
+  "layer": "plan",
+  "when": [
+   "\\b(form|section|panel|row|table|card)\\b",
+   "\\b(register|sign ?up|login|log in|billing|shipping)\\b"
+  ],
+  "plan": "Name an element by its own label ('Address field'); say where it is after it ('... in the registration form'). The label is what is matched, the place only chooses between look-alikes.",
+  "evidence": "a page with a login form beside a registration form: targets written 'Address field of the Signing up is easy! form' were matched as names the field must carry; the field was called missing.",
+  "runner": "_scope_split: the place after of/in/within ... form|section|row is not matched as a name",
+  "fixture": "tests/pages/twoforms.html",
+  "test": "tests/test_follow_model_028.py"
+ },
+ {
+  "id": "redo-a-step-differently",
+  "layer": "repair",
+  "when": [
+   "\\b(again|redo|instead|dismiss|cancel|wrong|cleared|reset)\\b",
+   ".*"
+  ],
+  "plan": "When an earlier step did its job the wrong way (accepted a dialog that had to be dismissed, typed into the wrong form, chose the wrong item), write that step again in the repair with the change: it runs again exactly as written. To start over, begin with open and the URL.",
+  "evidence": "a confirm dialog was accepted by the first click while the check expected the dismissed result; the repair that clicked again to dismiss it was dropped by the runner as already done.",
+  "runner": "repairs run as written (_model steps): no step is dropped as done, no value or op rewritten",
+  "fixture": "tests/pages/dialogs.html",
+  "test": "tests/test_follow_model_028.py"
+ }
+]

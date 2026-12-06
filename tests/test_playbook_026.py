@@ -1,7 +1,7 @@
-"""The replanner is told what kind of failure it is looking at, with the recipe for that kind."""
+"""The replanner is given the facts of the failure (error, trace, page), never a recipe: it works out the cause itself."""
 import json
 
-from elem_rank.runner import PLAYBOOK, TestRunner, failure_class
+from elem_rank.runner import TestRunner, failure_class
 
 
 def test_errors_are_classified_by_kind():
@@ -12,10 +12,10 @@ def test_errors_are_classified_by_kind():
     assert c("the plan has no expected value for this check") == "missing_value"
     assert c("cannot confirm 'x' is absent: the page is still loading") == "loading"
     assert c("the click had no effect on the page") == "blocked"
-    assert c("something odd") == "other" and set(map(c, ["a", "no matching element"])) <= set(PLAYBOOK)
+    assert c("something odd") == "other"
 
 
-def test_the_prompt_carries_only_the_recipe_of_its_class(page, site):
+def test_the_prompt_carries_the_facts_and_no_recipe(page, site):
     seen = []
 
     def llm(prompt):
@@ -28,8 +28,7 @@ def test_the_prompt_carries_only_the_recipe_of_its_class(page, site):
             return json.dumps({"diagnosis": "x", "decision": "fail", "steps": []})
         return "0"
     TestRunner(llm, wait=1, settle=0.8, validate=False, backtrack=0).run(page, "Open the page\nClick Gizmo")
-    assert seen and "the element was not found" in seen[0] and "Recipe for it" in seen[0]
-    assert "a count did not match" not in seen[0]
+    assert seen and "Error: " in seen[0] and "Recipe" not in seen[0] and "1. Look at the numbered list" not in seen[0]
 
 
 def test_the_repair_sees_what_the_form_fields_hold_now(page, site):

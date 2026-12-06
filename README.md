@@ -1,8 +1,24 @@
 # lite-locator-mcp
 
-Fewer LLM tokens and sturdier generated tests for Playwright test automation. Small local models (CPU, inside the
-package) find the page elements for each test step, so the LLM no longer reads whole pages or re-reads a growing
-conversation.
+Runs manual test cases on any website and writes Playwright scripts, at a fraction of the LLM cost of an agent. Small
+local models (CPU, inside the package) find the page elements for each test step, so the LLM gets a short list instead
+of whole pages, and every passing run's script is run on its own before it counts.
+
+## Latest results (0.3.2, December 2026)
+
+Three-way test on 5 test cases on 3 shop sites none of the tools had seen, every tool on the same LLM, a pass only
+when the final script passes on its own in plain Playwright
+([details](#new-in-032-the-script-is-the-result-the-model-is-followed-runs-can-remember)):
+
+| | Cases passed | Model cost per case | Time per case |
+|---|---|---|---|
+| Playwright's own Test Agents (generator + healer) | 5 / 5 | USD 0.16–0.43 | 69–143 s |
+| **lite-locator 0.3.2** | **4 / 5** | **USD 0.05–0.28 (mostly ~0.05)** | 101–435 s |
+| lite-locator 0.3.1 | 2 / 5 | USD 0.03–0.34 | 88–763 s |
+
+Playwright's agents passed one more case and are faster; lite-locator costs about a fifth to a seventh as much. Changes
+that remove two of the runner's vetoes behind lite-locator's one failure, and one that removes a fixed wait after each
+click, came after this run and are not measured yet. Moderate flows (sign-up, filters, cart, checkout); iframes, date pickers and very long flows are not in this set.
 
 ## What it does
 
@@ -11,14 +27,13 @@ conversation.
   plans each case; the library finds and acts on the elements itself and asks the LLM a short question only when it
   is unsure. Preconditions become setup steps, a sentence with several actions becomes single steps, dialogs and menus
   the case doesn't mention are opened first, browser popups are checked, and "any item" means the first one listed.
-- **About 1,000 LLM tokens per test case** (≈ $0.004 at GPT-5.4 prices, ≈ $0.15 for a 34-case user story), where an
-  LLM agent loop used about 75,000 on the same cases, because the agent re-sends the whole conversation and page on
-  every step.
+- **Few LLM tokens per test case:** 10k–15k input tokens for a 7–10 step shop flow in 0.3.2 (against 0.5M–1.3M
+  for Playwright's Test Agents); on short cases with a small model, about 1,000 (earlier measurement, 0.2.x).
 - **Generated tests that keep passing.** No database IDs or positional CSS in the scripts: elements are located by
   label, card heading, table row or text, only when that matches exactly one element. Scripts wait for what the app
   changed (new page title, a badge going from 1 to 2, a popup) and pass with parallel workers. A test case that fails
   never produces a passing script: it is written as `test.fixme` with the failing step.
-- **Works with small local models.** Measured with a 4B model on a laptop CPU/GPU:
+- **Works with small local models.** Measured with a 4B model on a laptop CPU/GPU (0.2.x):
 
 | Test suite | Passed | Generated scripts passing `npx playwright test` |
 |---|---|---|
@@ -110,6 +125,49 @@ Shock Reduction Grip"); a click that changes nothing goes back to the LLM; verif
 code, and a value mismatch is shown to the LLM before the step fails; values come from the test case text, not from
 the model's copy of it. Step types: open, click, type, type_keys, select, check, uncheck, press, back, hover, scroll, upload, drag, wait,
 switch_tab, close_tab, save, and the checks verify text / absent / URL / value / count.
+
+### New in 0.3.2: the script is the result, the model is followed, runs can remember
+
+- **A run passes only when its script passes.** After a run passes in the browser, the exported Playwright script is
+  run on its own in a new browser (`script_check`, default `"auto"`: when Node can load `@playwright/test` in the current
+  folder, or give the folder). If it fails, the model gets the script and its exact error and plans once more; if that
+  script fails too, the run fails with the error. Without Node the result says the script was not checked.
+- **The runner follows the model's repairs as written:** no rewording, no dropped steps, its page addresses kept, a
+  numbered element (`"element": N`) used as named. The one thing still refused is a check that would expect something
+  other than the case states ("not there" never becomes "there").
+- **A field's place is not its name.** "City field of the Billing Address form" finds the City field: the form it is
+  in no longer has to be part of the field's own name, so the model is not asked about every field of a form.
+- **No waiting for a network that never goes idle after a click.** An action waits for a new document (when it
+  navigates) and then for the page's own change, not for "network idle", which shops with analytics and ads never reach.
+- **Live reasoning:** `TestRunner(..., narrate=True)` prints each failed step, what the model concluded and what it will
+  do and why (or pass a function); the same lines go to `progress` as `{"kind": "reason"}` events.
+- **Memory per site (opt-in):** `TestRunner(..., memory=True)` keeps, in `~/.lite_locator/memory/<host>.json`, what passed
+  runs learned: the element each kind of step took, elements proved wrong, repairs that held. The next case on that site
+  takes a remembered element without asking the model, but only when it is among the matches for the step's own words;
+  a kind of step that took different elements is never answered from memory, and a
+  remembered element that fails is forgotten at once and the step done the normal way. Failed runs are never saved.
+- **Fresh sign-up data** on every restart, replay and script run, the same length as the case's (site length limits
+  hold); **check only what the case says** (no invented checks; per-run numbers are checked as shown, not as a value).
+
+**Measured against Playwright's own Test Agents** (0.3.2, December 2026). Five cases on three sites none of the tools had
+seen (register → order → order history; filter → cart → checkout with billing form; same-name products, quantity,
+guest checkout; sort, add, remove). Every tool on the same LLM. Playwright: its official generator and healer agents
+(`npx playwright init-agents`) with its test MCP server, each agent with only its own instructions, a 15 s
+action timeout. Pass = the final script passes on its own in plain Playwright, for every tool.
+
+| | lite-locator 0.3.2 | Playwright Test Agents | lite-locator 0.3.1 |
+|---|---|---|---|
+| Cases passed | 4 / 5 | 5 / 5 | 2 / 5 |
+| Model cost per case (USD-equivalent at the LLM's API prices) | 0.05–0.28 (mostly ~0.05) | 0.16–0.43 | 0.03–0.34 |
+| Input tokens per case | 10k–55k | 0.5M–1.3M (about 95% cache reads) | 4k–61k |
+| Time per case | 101–435 s | 69–143 s | 88–763 s |
+
+Honestly: Playwright's agents passed one case more (5 vs 4) and are faster per case; lite-locator costs about a fifth
+to a seventh as much per case. In the one lite-locator failure (a shop cart) the card's "Add to cart" was not among the
+candidates and the runner overruled two correct repairs; the address and absence-check changes above remove those two
+vetoes (the missing candidate is still open). They were written after this run and are not measured yet, nor is the
+waiting change. These are moderate
+e-commerce flows; iframes, date pickers, big tables and 15+ step flows are not in this set yet.
 
 Repairs that learn (0.3.0): when a step fails, the planner gets the evidence (steps done with their code, the error, the numbered matching elements, frames, what the last action changed, popups, and what earlier rounds concluded) and picks one of three moves: `retarget` (right step, wrong element: it names the numbered one), `steps` (rewrite the step or add what the case leaves out) or `fail` (the page does not do what the case says). A repaired click that changes nothing counts as failed, wrong elements stay banned, `replan` defaults to 4 per case, and if the run still fails it restarts once from step 1 in a fresh browser with the full diagnosis (`restart=True`). A healed run is replayed to check its script. Checks that cannot be answered honestly ("non-Tokyo rows") fail with the reason instead of counting something else. Measured with a Haiku planner on unseen sites: short and medium flows 4/6, 3/4, 3/3 and 6/6 against 0.2.5 at 1/6, 2/4, 0/3 and 3/6; long complex flows on new sites pass about 1 in 5, so treat them as assisted.
 

@@ -1,0 +1,7 @@
+Title: User picks values in searchable and multi-select dropdowns
+Steps | Expected result
+1. Open https://www.lambdatest.com/selenium-playground/jquery-dropdown-search-demo | The jQuery dropdown search page is shown
+2. Open the Select Country dropdown and search for Denmark | Denmark is listed
+3. Choose Denmark | The Select Country dropdown shows Denmark
+4. Open the multi-select dropdown, choose Alabama and then Alaska | Alabama and Alaska are selected
+5. Open the dropdown that has disabled options and choose an enabled option | The dropdown shows the chosen option

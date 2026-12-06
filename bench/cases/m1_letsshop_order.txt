@@ -1,0 +1,12 @@
+Title: New customer registers, logs in, buys a ZARA COAT 3 with a credit card and finds the order in Orders
+Steps | Expected result
+1. Open https://rahulshettyacademy.com/client/ | The Log in form is shown
+2. Click Register here | The Register form is shown
+3. Register with first name Asha, last name Rao, email asha.1796572919o@example.com, phone number 9876543210, occupation Engineer, gender Female, password Passw0rd!23 (confirm it), tick I am 18 year or Older and click Register | Account Created Successfully is shown
+4. Log in with email asha.1796572919o@example.com and password Passw0rd!23 | The product list shows ZARA COAT 3
+5. Add ZARA COAT 3 to the cart | The Cart button in the header shows 1
+6. Open the cart | My Cart lists ZARA COAT 3
+7. Click Checkout | The Payment Method and Shipping Information sections are shown
+8. Enter Asha Rao as name on card and 123 as CVV code, type Ind in Select Country and choose India from the suggestions | India is the selected country
+9. Place the order | Thankyou for the order. is shown
+10. Open ORDERS in the header | The orders list shows ZARA COAT 3

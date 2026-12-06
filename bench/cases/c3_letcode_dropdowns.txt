@@ -1,0 +1,7 @@
+Title: User picks values in single and multi select dropdowns
+Steps | Expected result
+1. Open https://letcode.in/dropdowns | The Dropdown page is shown
+2. Select Mango from the fruit dropdown | The page shows You have selected Mango
+3. Select Batman and Aquaman in the super hero list | Batman and Aquaman are selected
+4. Select the last option of the programming language dropdown | The last language is selected
+5. Select India in the country dropdown | The country shows India

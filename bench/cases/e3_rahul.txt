@@ -1,0 +1,9 @@
+Title: User works through the practice page widgets
+Steps | Expected result
+1. Open https://rahulshettyacademy.com/AutomationPractice/ | The Practice Page is shown
+2. Select Radio2 | Radio2 is selected
+3. Type Ind in the Suggestion Class Example box and choose India | The box shows India
+4. Choose Option2 in the Dropdown Example | The dropdown shows Option2
+5. Tick Option1 and Option3 in the Checkbox Example | Option1 and Option3 are ticked
+6. Type Ann in the Switch To Alert Example name field and click Alert | A popup says Hello Ann
+7. Check the Web Table Example | The row for Learn SQL in Practical + Database Testing from Scratch shows price 25

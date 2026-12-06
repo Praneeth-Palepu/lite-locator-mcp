@@ -1,0 +1,14 @@
+Title: Patient logs in, books an appointment and finds it in the history
+Steps | Expected result
+1. Open https://katalon-demo-cura.herokuapp.com/ | The CURA Healthcare Service home page is shown
+2. Click Make Appointment | The Login form is shown
+3. Log in with the demo account shown on the page (username John Doe, password ThisIsNotAPassword) | The Make Appointment form is shown
+4. Choose Hongkong CURA Healthcare Center as the facility | -
+5. Tick Apply for hospital readmission | -
+6. Choose Medicaid as the healthcare program | -
+7. Set the visit date to 25/12/2026 | -
+8. Type Bring reports in the Comment field | -
+9. Click Book Appointment | The page shows Appointment Confirmation
+10. Check the confirmation | It lists Hongkong CURA Healthcare Center, Medicaid, 25/12/2026 and Bring reports
+11. Open History from the side menu | The History page lists the appointment on 25/12/2026 at Hongkong CURA Healthcare Center
+12. Log out from the side menu | The home page with Make Appointment is shown

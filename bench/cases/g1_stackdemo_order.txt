@@ -1,0 +1,10 @@
+Title: Shopper signs in, filters by vendor, buys a phone and finds the order
+Steps | Expected result
+1. Open https://www.bstackdemo.com/ | The StackDemo shop lists 25 products
+2. Click Sign In | The sign-in page is shown
+3. Choose demouser as the username and testingisfun99 as the password, then click Log In | The shop is shown and demouser is signed in
+4. Filter the products by the vendor Samsung | 7 Product(s) found is shown
+5. Add Galaxy S20 Ultra to the cart | The cart opens and lists Galaxy S20 Ultra with a subtotal of $ 1399.00
+6. Click Checkout | The Shipping Address form is shown
+7. Enter first name Asha, last name Rao, address 12 MG Road, state Karnataka and postal code 560001, then submit | The page shows Your Order has been successfully placed.
+8. Open Orders from the top menu | The orders list shows Galaxy S20 Ultra with a total of $1399

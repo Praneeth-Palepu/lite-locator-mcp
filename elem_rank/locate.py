@@ -552,15 +552,16 @@ def act(page, hit, action, value=None, wait_max=WAIT_MAX, dialog="dismiss", prom
     quiet = noise(b1.snapshot, before.snapshot) if b1.url == before.url else frozenset()
     tabs, dialogs = [], []
     on_page = lambda p: tabs.append(p.url)
-    on_dialog = lambda d: (dialogs.append(d.message), d.accept(prompt_text) if dialog == "accept" and prompt_text is not None else d.accept() if dialog == "accept" else d.dismiss())
+    on_dialog = lambda d: (dialogs.append(d.message), d.accept(prompt_text) if dialog == "accept" and prompt_text is not None else d.accept() if dialog == "accept" else d.dismiss())  # noqa: E501
     page.context.on("page", on_page)
     page.on("dialog", on_dialog)
     try:
         _do(to_locator(page, hit), action, value)()
         t0 = time.time()
-        try:
-            page.wait_for_load_state("networkidle", timeout=int(wait_max * 1000))
-        except Exception:  # pages that never go idle (polling, websockets): fall back to polling the tree
+        try:    # a click that navigates: the new document first (fast when nothing navigates). Not "network idle":
+            # analytics, ads and polling keep a shop's network busy forever, and the tree polling below sees the change
+            page.wait_for_load_state("domcontentloaded", timeout=int(wait_max * 1000))
+        except Exception:  # noqa: S110 - still navigating: the polling below waits for it
             pass
         page.wait_for_timeout(int(POLL * 1000))
         after, seen = observe(page), []
@@ -598,15 +599,15 @@ async def aact(page, hit, action, value=None, wait_max=WAIT_MAX, dialog="dismiss
 
     async def on_dialog(d):
         dialogs.append(d.message)
-        await (d.accept(prompt_text) if dialog == "accept" and prompt_text is not None else d.accept() if dialog == "accept" else d.dismiss())
+        await (d.accept(prompt_text) if dialog == "accept" and prompt_text is not None else d.accept() if dialog == "accept" else d.dismiss())  # noqa: E501
     page.context.on("page", on_page)
     page.on("dialog", on_dialog)
     try:
         await _ado(to_locator(page, hit), action, value)
         t0 = time.time()
         try:
-            await page.wait_for_load_state("networkidle", timeout=int(wait_max * 1000))
-        except Exception:
+            await page.wait_for_load_state("domcontentloaded", timeout=int(wait_max * 1000))
+        except Exception:  # noqa: S110 - still navigating: the polling below waits for it
             pass
         await page.wait_for_timeout(int(POLL * 1000))
         after, seen = await aobserve(page), []

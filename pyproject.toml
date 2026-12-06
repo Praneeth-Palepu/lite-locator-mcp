@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lite-locator-mcp"
-version = "0.3.1"
-description = "Playwright MCP with a semantic element finder in front: the LLM gets a shortlist of candidates instead of the whole accessibility tree."
+version = "0.3.2"
+description = "Runs manual test cases on any website and writes Playwright scripts, checked by running them on their own. Latest (0.3.2, unseen sites, same LLM for every tool): 4 of 5 cases vs 5 of 5 for Playwright's own Test Agents, at about a fifth of the model cost."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -39,7 +39,7 @@ lite-locator-mcp = "elem_rank.mcp_proxy:run"
 packages = ["elem_rank", "lite_locator"]
 
 [tool.setuptools.package-data]
-elem_rank = ["extract.js", "models-lite/*"]
+elem_rank = ["extract.js", "patterns.json", "models-lite/*"]
 
 [tool.ruff]
 line-length = 125
@@ -56,6 +56,7 @@ ignore = ["E731"]  # small lambdas assigned to names are used on purpose
 "tests/test_runner_wrong.py" = ["E501"]
 # long prompt text and long one-line test sources
 "elem_rank/runner.py" = ["E501"]
+"elem_rank/explore.py" = ["E501"]
 "tests/*_026.py" = ["E501"]
 
 [tool.bandit]

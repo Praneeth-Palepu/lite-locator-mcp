@@ -1,0 +1,10 @@
+Title: New customer registers, buys an iPhone as a logged-in shopper and gets the order placed
+Steps | Expected result
+1. Open https://ecommerce-playground.lambdatest.io/ | The Your Store home page is shown
+2. Open My account and go to the register page | The Register Account form is shown
+3. Register with first name Asha, last name Rao, email asha.1796568603o1@example.com, telephone 9876543210, password Passw0rd!23 (confirm it), agree to the Privacy Policy and continue | Your Account Has Been Created! is shown
+4. Search for iPhone | The search results list the iPhone
+5. Open the iPhone product and add it to the cart | A message says the iPhone was added to the shopping cart
+6. Open the cart and go to checkout | The checkout page with the billing address form is shown
+7. Enter the billing address: first name Asha, last name Rao, address 12 MG Road, city Bengaluru, post code 560001, country India, region Karnataka; agree to the Terms & Conditions and continue | The Confirm Order page lists the iPhone
+8. Confirm the order | Your order has been placed! is shown

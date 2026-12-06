@@ -1,0 +1,10 @@
+Title: New customer registers, logs in and puts a product in the basket
+Steps | Expected result
+1. Open https://demo.owasp-juice.shop/ | The shop opens with a welcome popup and a cookie notice
+2. Close the welcome popup and dismiss the cookie notice | The product list is visible
+3. Open Account, then Login, then go to the registration page (Not yet a customer?) | The User Registration form is shown
+4. Register with email maya.17965397562@example.com, password Passw0rd!23 (repeated), the security question Mother's maiden name? and the answer Singh | The page shows Registration completed successfully
+5. Log in with email maya.17965397562@example.com and password Passw0rd!23 | The product list is shown and the account is logged in
+6. Search for apple juice | Apple Juice (1000ml) is listed
+7. Add Apple Juice (1000ml) to the basket | The basket counter shows 1
+8. Open the basket | Your Basket lists Apple Juice (1000ml) and the total price is 1.99¤

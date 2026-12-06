@@ -1,0 +1,9 @@
+Title: Shopper logs in, buys two products, submits the order and logs out
+Steps | Expected result
+1. Open https://qa-practice.netlify.app/auth_ecommerce | The Login - Shop form is shown
+2. Log in with email admin@admin.com and password admin123 | The shop's product list is shown
+3. Add the first product in the list to the cart | The cart shows 1 item
+4. Add the second product in the list to the cart | The cart shows 2 items
+5. Proceed to checkout | The shipping details form is shown
+6. Enter phone number 9876543210, street 12 MG Road, city Bengaluru and country India, then submit the order | A message says the order has been registered and will be shipped to 12 MG Road
+7. Log out | The Login - Shop form is shown again
