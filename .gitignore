@@ -23,3 +23,7 @@ ci/reports/*.log
 # research evaluation results: private
 results/
 lite_locator_mcp-*/
+
+# bench run output
+bench/bench_replay/
+bench/test-results/
