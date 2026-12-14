@@ -4,21 +4,23 @@ Runs manual test cases on any website and writes Playwright scripts, at a fracti
 local models (CPU, inside the package) find the page elements for each test step, so the LLM gets a short list instead
 of whole pages, and every passing run's script is run on its own before it counts.
 
-## Latest results (0.3.2, December 2026)
+## Latest results (0.3.3, December 2026)
 
-Three-way test on 5 test cases on 3 shop sites none of the tools had seen, every tool on the same LLM, a pass only
-when the final script passes on its own in plain Playwright
-([details](#new-in-032-the-script-is-the-result-the-model-is-followed-runs-can-remember)):
+0.3.3 against 0.3.2 on the same LLM, 3 clean runs per version per site (a new process and browser each run, nothing
+carried over), a pass only when the final script passes on its own in plain Playwright
+([details](#new-in-033-fewer-llm-calls-the-script-is-the-check-cost-in-usd)):
 
-| | Cases passed | Model cost per case | Time per case |
-|---|---|---|---|
-| Playwright's own Test Agents (generator + healer) | 5 / 5 | USD 0.16–0.43 | 69–143 s |
-| **lite-locator 0.3.2** | **4 / 5** | **USD 0.05–0.28 (mostly ~0.05)** | 101–435 s |
-| lite-locator 0.3.1 | 2 / 5 | USD 0.03–0.34 | 88–763 s |
+| Site | Version | Passed | Average time | LLM calls per case | Input tokens per case |
+|---|---|---|---|---|---|
+| bstackdemo.com (new to both: filter, cart, sign-in dropdowns, checkout) | 0.3.2 | 2 / 3 | 744 s | 34 | 61k |
+| | **0.3.3** | **3 / 3** | **676 s** | **32** | **61k** |
+| coffee-cart.app (seen before: cart, promotion pop-up, quantity, checkout) | 0.3.2 | 3 / 3 | 235 s | 21 | 31k |
+| | **0.3.3** | **3 / 3** | **213 s** | **15** | **25k** |
 
-Playwright's agents passed one more case and are faster; lite-locator costs about a fifth to a seventh as much. Changes
-that remove two of the runner's vetoes behind lite-locator's one failure, and one that removes a fixed wait after each
-click, came after this run and are not measured yet. Moderate flows (sign-up, filters, cart, checkout); iframes, date pickers and very long flows are not in this set.
+0.3.3 passed every run (6 / 6 against 5 / 6) and was about 9% faster on both sites, with a third fewer element
+questions to the LLM on the familiar site. Three runs per site is small: the LLM's own run-to-run spread (94 s to 273 s
+for the same version and case) is larger than the speed gain, so treat it as "no worse, likely a little faster".
+Earlier comparison with Playwright's own Test Agents (0.3.2): [below](#new-in-032-the-script-is-the-result-the-model-is-followed-runs-can-remember).
 
 ## What it does
 
@@ -85,6 +87,7 @@ print(result.passed)          # True
 for s in result.log:          # one entry per step: what was done, and who chose the element
     print(s["ok"], s["chosen_by"], s["step"])
 print(result.usage)           # LLM calls and tokens: {'plan': {'calls': 1, ...}, 'choose': {...}}
+print(result.usd)             # the case's model cost in USD (None if the model has no price)
 open("search.spec.js", "w").write(result.spec("Search shows matching products"))
 ```
 
@@ -125,6 +128,27 @@ Shock Reduction Grip"); a click that changes nothing goes back to the LLM; verif
 code, and a value mismatch is shown to the LLM before the step fails; values come from the test case text, not from
 the model's copy of it. Step types: open, click, type, type_keys, select, check, uncheck, press, back, hover, scroll, upload, drag, wait,
 switch_tab, close_tab, save, and the checks verify text / absent / URL / value / count.
+
+### New in 0.3.3: fewer LLM calls, the script is the check, cost in USD
+
+- **The exported script replaces the replay.** When Node is present (`script_check`), a passing run's script is run on its
+  own straight away instead of first replaying the plan in the browser; the replay runs only as the fallback when that
+  script fails, and its script is checked again. One run per case fewer when things go right.
+- **Replays and restarts reuse what was chosen.** Each action step keeps the element it was done on; a replay pins those
+  elements and keeps the LLM's earlier answers, so it asks the LLM nothing new about elements. A restart after a failure
+  pins only elements the step named and that matched one element (never after a failed script, never a healed step).
+- **Cost per case in USD.** `result.usage` now counts cached input and cache-write tokens next to input and output, and
+  USD per call kind; `result.usd` sums it and `result.cached_share` is the share of input read from the prompt cache.
+  Prices for Claude models are built in (`elem_rank/prices.py`, first-party list prices); for any other model pass
+  `TestRunner(llm, prices={"model-name": (input, cached_input, cache_write, output)})` in USD per million tokens. A model
+  with no price gives `None`, never a guess.
+- **Faster ranking (opt-in):** `Locator(per_element=True)` embeds each element on its own and caches it by its text across
+  pages, so an element seen before costs nothing and its vector no longer depends on the other elements of the page.
+  On 1,500 held-out steps from 388 unseen pages: top-1 0.877 vs 0.881 (difference not significant, p = 0.31), top-5
+  0.956 vs 0.954, embedding 7.8x faster. It changes the top pick on about 9% of steps, so it stays off by default.
+  Ranking is under 1% of a run's time either way; the speed-up above comes from the fewer LLM calls.
+  `TestRunner(llm, locator=Locator(per_element=True))` turns it on (the bench above ran with it on).
+- A query's embedding is cached too (it never depends on anything else, so results are unchanged).
 
 ### New in 0.3.2: the script is the result, the model is followed, runs can remember
 

@@ -96,7 +96,8 @@ def test_backtrack_off_keeps_the_old_behaviour(page, site):
 
 def test_backtrack_happens_once_only(page, site):
     steps = [STEPS[0], {"step": "Click Gadget Two", "op": "click", "target": "Gadget Two"}]     # exists nowhere
-    r, res = go(page, site, "wrong.html", steps, _wrong_first)
+    # restart=False: this is about one attempt (0.3.3's restart pins the corrected click, so its log differs)
+    r, res = go(page, site, "wrong.html", steps, _wrong_first, restart=False)
     assert not res.passed
     assert [x["ok"] for x in res.log] == [True, True, False]      # open, re-picked click, the step that is not there
     assert page.url.endswith("products.html")

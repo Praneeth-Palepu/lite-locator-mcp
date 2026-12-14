@@ -2,6 +2,38 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## 0.3.3 (2026-12-14)
+**Why:** a code review of 0.3.2 found work done twice and cost that could not be read: a passing run was replayed in
+the browser and then its script was run as well, replays asked the LLM again about elements it had already chosen, and
+`result.usage` counted only input and output tokens. Nothing here changes how a first run picks elements.
+- **The script check replaces the validate replay** when Node is present: the exported script runs on its own at once;
+  the replay is kept only as the fallback when that script fails (the replayed plan's script is then checked again).
+- **Replays and restarts pin the chosen elements.** Each action step records the element it was done on; a replay pins
+  them and the LLM answers of the run are kept (`_run_once` no longer clears them), so a replay makes no new element
+  questions. A restart pins only named, unambiguous choices, never after a failed script check, and starts with a
+  clear answer cache (a backtrack undoes a wrong pick, not its answer).
+- **Usage in USD.** `result.usage` adds cached input and cache-write tokens and USD per call kind (LangChain
+  `usage_metadata` and Anthropic-style usage are both read); `result.usd` (None when any model has no price) and
+  `result.cached_share`. Built-in prices for Claude models (`elem_rank/prices.py`, exact model ids only, no guessing);
+  `TestRunner(prices=...)` for any other model.
+- **Opt-in per-element embedding cache:** `Locator(per_element=True)`. Held-out ranking: top-1 0.877 vs 0.881
+  (McNemar p = 0.31, not significant), top-5 0.956 vs 0.954, embedding 7.8x faster, top pick differs on 9% of steps.
+  Off by default for that reason. Query embeddings are cached in both modes (results unchanged).
+
+**How it was checked:**
+- 16 new tests (`tests/test_perf_033.py`), among them: a replay with pins and a cleared answer cache asks no element
+  question, the script check runs instead of the replay, the replay fallback when the first script fails, USD
+  arithmetic for both usage formats, per-element vectors independent of their neighbours, a bounded cache.
+  `test_backtrack_happens_once_only` now runs one attempt (`restart=False`): the restart pins the corrected click, so
+  the second attempt's log no longer repeats the backtrack (the case fails either way).
+- Bench, same LLM, 3 clean runs per version per site, pass = the script passes on its own (cache on for 0.3.3):
+  bstackdemo.com (new to both) 0.3.2 2/3 in 744 s average vs 0.3.3 3/3 in 676 s, 34 vs 32 LLM calls; coffee-cart.app
+  3/3 each, 235 s vs 213 s, 21 vs 15 LLM calls, 31k vs 25k input tokens. One 0.3.3 bstackdemo run passed through the
+  new fallback (its first script failed, the replayed plan's script passed). Small sample: the LLM's run-to-run spread
+  is larger than the 9% speed gain.
+- Not done: a shared byte-identical cached prefix for the planning and repair prompts. The part they could share is
+  about 1.4k tokens, below the prompt-cache minimum of some models, and it would change both prompts.
+
 ## 0.3.2 (2026-12-06)
 **Why:** blind runs on new sites showed the runner overruling the model: it rewrote, dropped or re-searched the steps a
 repair wrote, failed clicks for "no visible change" and kept dead locators. This release makes one general rule: on a

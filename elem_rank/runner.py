@@ -32,6 +32,7 @@ from urllib.parse import urljoin
 
 from .frames import roots as frame_roots
 from .locate import _OPTS_JS, Locator, _match_option, act, to_locator
+from . import prices as _prices
 from .patterns import hints as _pattern_hints
 from .stable import ORDINAL, VOLATILE, stable_for
 
@@ -425,6 +426,21 @@ class Result:
     script: str = ""        # the exported script run on its own: "passed", "failed: ...", "not checked: ..." ("" = not run)
 
     @property
+    def usd(self):
+        """What the case cost in USD (all its calls, replays and restarts included); None when a call's model has no
+        price (see TestRunner(prices=...))."""
+        rows = self.usage.values()
+        if any(u.get("unpriced_calls") for u in rows):
+            return None
+        return round(sum(u.get("usd", 0.0) for u in rows), 6)
+
+    @property
+    def cached_share(self):
+        """The share of all input tokens that was read from the prompt cache (0..1)."""
+        tin = sum(u.get("input_tokens", 0) for u in self.usage.values())
+        return round(sum(u.get("cached_input_tokens", 0) for u in self.usage.values()) / tin, 4) if tin else 0.0
+
+    @property
     def healed(self):
         """The steps that failed and were repaired by a replan: the script follows the repaired path, so read it once."""
         return [x["step"] for x in self.log if x.get("healed")]
@@ -563,6 +579,73 @@ def _takes_system(fn):
         return False
 
 
+USAGE_FIELDS = ("calls", "input_tokens", "output_tokens", "cached_input_tokens", "cache_write_tokens", "unpriced_calls")
+
+
+def _usage_row():
+    """One kind of call's usage: input_tokens is the whole prompt (cached_input_tokens is the part read from the cache,
+    cache_write_tokens the part written to it); usd sums the calls whose model has a price (unpriced_calls: those
+    without one, so a usd of 0 with unpriced calls means 'unknown', not 'free')."""
+    return dict.fromkeys(USAGE_FIELDS, 0) | {"usd": 0.0}
+
+
+def _add_usage(dst, src):
+    """Add one usage dict ({kind: row}) into another, in place."""
+    for k, u in src.items():
+        v = dst.setdefault(k, _usage_row())
+        for f in USAGE_FIELDS:
+            v[f] = v.get(f, 0) + u.get(f, 0)
+        v["usd"] = round(v.get("usd", 0.0) + u.get("usd", 0.0), 6)
+    return dst
+
+
+def _model_name(m, llm):
+    meta = getattr(m, "response_metadata", None) or {}
+    return (meta.get("model_name") or meta.get("model") or getattr(m, "model", None) or getattr(llm, "model", None)
+            or getattr(llm, "model_name", None) or getattr(llm, "model_id", None))
+
+
+def _usage_of(m, llm):
+    """(input, output, cache read, cache write, model) a reply reports, input being the whole prompt; input None when
+    it reports nothing. Reads LangChain's usage_metadata (input_tokens includes the cached part, with
+    input_token_details) and an Anthropic SDK style `usage` (input_tokens is only the uncached remainder)."""
+    model = _model_name(m, llm)
+    meta = getattr(m, "usage_metadata", None)
+    if isinstance(meta, dict) and "input_tokens" in meta:
+        det = meta.get("input_token_details") or {}
+        return (int(meta["input_tokens"]), int(meta.get("output_tokens", 0)), int(det.get("cache_read") or 0),
+                int(det.get("cache_creation") or 0), model)
+    u = getattr(m, "usage", None)
+    if u is not None and getattr(u, "input_tokens", None) is not None:
+        cread = int(getattr(u, "cache_read_input_tokens", 0) or 0)
+        cwrite = int(getattr(u, "cache_creation_input_tokens", 0) or 0)
+        return int(u.input_tokens) + cread + cwrite, int(getattr(u, "output_tokens", 0) or 0), cread, cwrite, model
+    return None, 0, 0, 0, model
+
+
+def _pinned(s):
+    """A copy of a step that takes the element it chose last time (_pin), instead of asking the model again."""
+    s = dict(s)
+    if s.get("_chosen") and not s.get("_pin"):
+        s["_pin"], s["_pin_hit"] = s["_chosen"], s.get("_chosen_hit")
+    return s
+
+
+def _chosen_by_key(steps, key):
+    """For a restart's new plan: the element each kind of step (key) took in the run that failed, when that element
+    carried the step's own name and the kind took only one element. A guessed element is not carried over: it may be
+    the mistake the restart is for."""
+    out, seen = {}, {}
+    for x in steps:
+        if not x.get("_chosen") or x.get("_healed"):
+            continue
+        k = key(x)
+        seen.setdefault(k, set()).add(x["_chosen"])
+        if x.get("_chosen_named"):
+            out[k] = {"_chosen": x["_chosen"], "_chosen_hit": x.get("_chosen_hit")}
+    return {k: v for k, v in out.items() if len(seen[k]) == 1}
+
+
 def _tpl(raw, names):
     """A JavaScript template literal for a value that uses saved variables: "Order {oid}" -> `Order ${oid}`."""
     t = raw.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
@@ -592,7 +675,7 @@ class TestRunner:
     def __init__(self, llm, locator=None, margin=1.0, strict=False, wait=5.0, planner=None, replan=4, settle=3.0,
                  backtrack=1, base_url=None, action_timeout=10.0, validate=True, budget=None, progress=None, restart=True,
                  segment_heal=False, segment_replans=2, max_calls=None, explore=0, vision=None, system=SYSTEM_PROMPT,
-                 script_check="auto", narrate=None, memory=None):
+                 script_check="auto", narrate=None, memory=None, prices=None):
         """llm: a LangChain chat model (anything with .invoke returning a message) or a function prompt -> text.
         planner: a different model for the one planning call per test case (e.g. the same model in JSON mode).
         margin: how far (fused z-score units) the top match must lead the second to act without the LLM.
@@ -642,8 +725,11 @@ class TestRunner:
             one JSON file per site: the element each kind of step took, the elements a repair proved wrong, and the
             repairs that held. A later case on the same site starts from it: a remembered element is taken when it is on
             the page (no choice call), a proved-wrong one is not chosen, and the planner and repairs are shown the
-            lessons. Only a run that passed (its script too, when checked) is written. None (default): no memory."""
-        self.script_check, self.narrate = script_check, narrate
+            lessons. Only a run that passed (its script too, when checked) is written. None (default): no memory.
+        prices: USD per million tokens for models the built-in table (prices.py: Claude first-party list prices) does
+            not know, or to override it: {model name: (input, cache read, cache write, output)}, or one such tuple
+            for every model. Result.usage then has a usd per kind of call and Result.usd the case's total."""
+        self.script_check, self.narrate, self.prices = script_check, narrate, prices
         self.memory = os.path.expanduser("~/.lite_locator/memory") if memory in (True, "auto") else memory
         self._mem = {}
         self.replan, self.settle, self.backtrack, self.base_url = replan, settle, backtrack, base_url
@@ -651,11 +737,11 @@ class TestRunner:
         self.segment_heal, self.segment_replans, self.max_calls = segment_heal, segment_replans, max_calls
         self.explore_rounds, self.vision, self.healed_by_reasoning = explore, vision, False
         self.system = system
-        self._memo = {}
+        self._memo, self._pending_replay = {}, None
         self.action_timeout, self.validate, self._validating = action_timeout, validate, False
         self.budget, self.progress, self._t0, self.plan_issues = budget, progress, None, []
         self._tried, self._attempts = [], []
-        self._banned, self._last_hit, self._last_named = [], None, False
+        self._banned, self._last_hit, self._last_named, self._last_hit_obj = [], None, False, None
         self._last_nav, self._avoid_for, self._avoid, self.unverified = None, {}, [], []
         self.case_text = ""
         self._case, self.events, self.assumed, self._form_on = "", [], [], False
@@ -679,16 +765,28 @@ class TestRunner:
         system = self.system if kind in ("plan", "replan", "reach") else None
         if hasattr(llm, "invoke"):
             m = llm.invoke([("system", system), ("human", prompt)] if system else prompt)
-            text, meta = getattr(m, "content", str(m)), getattr(m, "usage_metadata", None) or {}
         elif system and _takes_system(llm):
-            text, meta = llm(prompt, system=system), {}
+            m = llm(prompt, system=system)
         else:
             # after the prompt, not before: a caller that routes on how a prompt starts still sees "Convert ..."
-            text, meta = llm((prompt + "\n\nHow to work:\n" + system) if system else prompt), {}
-        u = self.usage.setdefault(kind, {"calls": 0, "input_tokens": 0, "output_tokens": 0})
+            m = llm((prompt + "\n\nHow to work:\n" + system) if system else prompt)
+        text = m if isinstance(m, str) else getattr(m, "content", str(m))
+        if not isinstance(text, str):       # content blocks (a list): their text
+            text = "".join(b.get("text", "") if isinstance(b, dict) else getattr(b, "text", "") for b in text)
+        tin, tout, cread, cwrite, model = _usage_of(m, llm)
+        if tin is None:     # the model doesn't report: an estimate, and no cache can be known
+            tin, tout = len(prompt) // 4, len(text) // 4
+        u = self.usage.setdefault(kind, _usage_row())
         u["calls"] += 1
-        u["input_tokens"] += meta.get("input_tokens", len(prompt) // 4)   # estimate when the model doesn't report
-        u["output_tokens"] += meta.get("output_tokens", len(text) // 4)
+        u["input_tokens"] += tin        # the whole prompt, its cached part included
+        u["output_tokens"] += tout
+        u["cached_input_tokens"] += cread
+        u["cache_write_tokens"] += cwrite
+        cost = _prices.usd(model, tin, tout, cread, cwrite, self.prices)
+        if cost is None:
+            u["unpriced_calls"] += 1
+        else:
+            u["usd"] = round(u["usd"] + cost, 6)
         return text
 
     def _say(self, text):
@@ -1000,7 +1098,7 @@ class TestRunner:
         banned = [loc for op_, words, loc in self._banned if op_ == s.get("op") and words & mine]
         hit, who = self._pick(page, s, op, list(exclude) + banned, note, wide)
         if hit:
-            self._last_hit = hit["locator"]
+            self._last_hit, self._last_hit_obj = hit["locator"], hit
             self._last_named = self._names_it(s, hit)
         return hit, who
 
@@ -3076,7 +3174,7 @@ class TestRunner:
         """Run a manual test case (plain text) on a sync Playwright page. steps: an existing plan to reuse. A run that
         had to heal itself is replayed once in a fresh browser context (validate=True) before it counts as passed, and
         a passed run's exported script is run on its own (script_check) before it counts."""
-        self._script_error = ""
+        self._script_error, self._pending_replay, self._memo = "", None, {}
         if self.memory:
             self._mem_load(case)
         res = self._run_case(page, case, steps)
@@ -3104,6 +3202,21 @@ class TestRunner:
         res.events.append(f"script check: the exported script failed on its own: {_first_error(err)[:240]}")
         self._say(res.events[-1])
         browser = getattr(page.context, "browser", None)
+        pending, self._pending_replay = self._pending_replay, None
+        if pending is not None and browser and not self._over():
+            # the fallback: replay the repaired plan in a fresh browser (it records a script without the dead ends)
+            again = self._replay(browser, pending, res)
+            if again.passed:
+                err2 = self._run_script(again, folder)
+                if not err2:
+                    again.events.append("script check: the replayed plan's script passed on its own")
+                    again.script = "passed"
+                    self._say(again.events[-1])
+                    return again
+                again.events.append(f"script check: the replayed plan's script failed too: {_first_error(err2)[:240]}")
+                self._say(again.events[-1])
+                err = err2
+            res = again
         if browser and self.restart and not self._over() and not self._calls_used_up() \
                 and (res.steps or [{}])[0].get("op") == "open":
             self._script_error = err
@@ -3266,12 +3379,22 @@ class TestRunner:
                 res.events.insert(0, self._fresh_note)
         if not (self.validate and not self._validating and res.passed and res.healed and browser):
             return res
-        usage, events = dict(res.usage), list(res.events)
+        if self._script_folder() is not None:
+            # the script check (run() -> _checked) runs the exported script on its own in a new browser: that proves
+            # the script, at no LLM cost. The replay is kept as the fallback for when that script fails.
+            self._pending_replay = case
+            return res
+        return self._replay(browser, case, res)
+
+    def _replay(self, browser, case, res):
+        """Replay a repaired plan (its healed dead ends left out) in a fresh browser context; once more if it had to
+        heal again. The result of the last replay, with the usage and events of all runs."""
+        usage, events = _add_usage({}, res.usage), list(res.events)
         again, note = res, ""
         for _ in range(2):
             # replay the repaired plan in a fresh browser; a run that has to heal again (the wrong element is chosen again)
             # holds dead ends in its script, so it is replayed once more with what the last run learned (banned elements)
-            case, final = self._fresh(case, [dict(x) for x in again.steps if not x.get("_healed")])
+            case, final = self._fresh(case, [_pinned(x) for x in again.steps if not x.get("_healed")])
             ctx = browser.new_context()
             self._validating = True
             try:
@@ -3279,10 +3402,7 @@ class TestRunner:
             finally:
                 self._validating = False
                 ctx.close()
-            for k, u in again.usage.items():
-                v = usage.setdefault(k, {"calls": 0, "input_tokens": 0, "output_tokens": 0})
-                for f in ("calls", "input_tokens", "output_tokens"):
-                    v[f] += u.get(f, 0)
+            _add_usage(usage, again.usage)
             events += ([self._fresh_note] if self._fresh_note else []) + again.events
             if not again.passed:
                 note = "replay in a fresh browser context failed: the first run left state behind"
@@ -3343,11 +3463,18 @@ class TestRunner:
 
     def _restart(self, browser, case, res):
         """The repairs did not save the run: start over in a fresh browser with the planner told what went wrong."""
-        usage, events = dict(res.usage), list(res.events)
+        usage, events = _add_usage({}, res.usage), list(res.events)
         ctx = browser.new_context()
+        # the memo of CHOOSE answers is kept for replays (they repeat a run that passed: its answers held) but not here:
+        # this run failed, and one of its answers may be the mistake (a backtrack undoes a wrong pick, not its answer)
+        self._memo = {}
         self._validating = True     # keeps the elements the first attempt was blamed for, and no second restart
         try:
             steps = self.plan(case, _swap(self._lessons(res), getattr(self, "_fresh_map", {})))
+            # pins save the CHOOSE questions the first attempt already answered; not after a failed script, whose
+            # error may be one of those elements' locators (the restart must be free to take another)
+            known = {} if getattr(self, "_script_error", "") else _chosen_by_key(res.steps, self._key)
+            steps = [_pinned(dict(x, **known[self._key(x)])) if self._key(x) in known else x for x in steps]
             again = self._run_once(ctx.new_page(), case, steps)
         except Exception as e:
             self._validating = False
@@ -3357,10 +3484,7 @@ class TestRunner:
         finally:
             self._validating = False
             ctx.close()
-        for k, u in again.usage.items():
-            v = usage.setdefault(k, {"calls": 0, "input_tokens": 0, "output_tokens": 0})
-            for f in ("calls", "input_tokens", "output_tokens"):
-                v[f] += u.get(f, 0)
+        _add_usage(usage, again.usage)
         again.usage, self.usage = usage, usage
         self._say("restart: planned again from the first step in a fresh browser" + (" and passed" if again.passed else " and failed too"))
         again.events = events + ["restart: the run failed after its repairs; it was planned again from the first step in a "
@@ -3370,7 +3494,7 @@ class TestRunner:
     def _run_once(self, page, case, steps=None):
         self.usage, self.last_change, self.dialogs = {}, "", []
         self.vars, self._declared, self._case = {}, set(), case
-        self._tried, self._attempts, self._memo = [], [], {}
+        self._tried, self._attempts = [], []
         self._banned = self._banned if self._validating else \
             [(a[0], set(a[1]), a[2]) for a in (self._mem or {}).get("avoid", []) if len(a) == 3]   # proved wrong before
         self.events, self.assumed, self.case_text = _Said(self._say), [], case
@@ -3425,6 +3549,10 @@ class TestRunner:
                 # (a repaired click with no visible change is not failed here either: the next check decides)
                 log.append(dict(step=s.get("step"), op=s.get("op"), ok=ok, info=info, chosen_by=who, code=lines[n0:],
                                 locator=self._last_hit, key=self._key(s), named=self._last_named))
+                if ok and self._last_hit and s.get("op") in ACTION:
+                    # the element this action took: a replay or restart pins it instead of asking again (CHOOSE).
+                    # (checks are not pinned: a pinned verify_text checks inside that one element, a different check)
+                    s["_chosen"], s["_chosen_hit"], s["_chosen_named"] = self._last_hit, self._last_hit_obj, self._last_named
                 self._emit("end", i=i, ok=ok, info=(info or "")[:160], by=who)
                 if not ok:
                     self._say(f"step {i} failed: {s.get('step')!r}: {(info or '')[:200]}")

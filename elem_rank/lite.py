@@ -53,12 +53,39 @@ class LiteRanker:
             out.append(v / np.linalg.norm(v, axis=1, keepdims=True).clip(1e-12))
         return np.concatenate(out) if out else np.zeros((0, 384), np.float32)
 
+    VEC_CAP = 8192      # per-element vectors kept (about 1.5 KB each)
+
     def first(self, query, docs, key):
-        if key not in self.cache:
-            self.cache = dict(list(self.cache.items())[-64:])
-            self.cache[key] = self.embed(docs)
-        q = self.embed([self.cfg["query_prefix"] + query])[0]
-        return self.cache[key] @ q
+        """Retriever scores. Default (as in 0.3.2): one embedding batch per page, cached under `key`; with the int8
+        model a vector then depends a little on its batch neighbours. per_element=True: each element is embedded
+        alone and cached by its text across pages, so a vector never depends on the page around it and an element
+        seen before is free. On 1,500 held-out queries (388 unseen pages) hit@1 0.877 vs 0.881 (McNemar p = 0.31),
+        embedding 7.8x faster, top-1 differs on 9% of queries."""
+        if getattr(self, "per_element", False):
+            vec = self.__dict__.setdefault("vec", {})
+            for d in dict.fromkeys(docs):
+                if d in vec:
+                    vec[d] = vec.pop(d)          # most recently used last
+                else:
+                    vec[d] = self.embed([d])[0]
+            m = np.stack([vec[d] for d in docs]) if docs else np.zeros((0, 384), np.float32)
+            while len(vec) > self.VEC_CAP:       # after the stack: a page larger than the cap still ranks
+                vec.pop(next(iter(vec)))
+        else:
+            if key not in self.cache:
+                self.cache = dict(list(self.cache.items())[-64:])
+                self.cache[key] = self.embed(docs)
+            m = self.cache[key]
+        return m @ self.query_vec(query)
+
+    def query_vec(self, query):
+        """A query is always embedded alone, so caching it changes nothing but time."""
+        qc = self.__dict__.setdefault("qcache", {})
+        if query not in qc:
+            if len(qc) >= 256:
+                qc.pop(next(iter(qc)))
+            qc[query] = self.embed([self.cfg["query_prefix"] + query])[0]
+        return qc[query]
 
     def logits(self, query, docs, bs=64):
         return np.concatenate([self._run(self.ce, self.tc.encode_batch([(query, d) for d in docs[i:i + bs]]))

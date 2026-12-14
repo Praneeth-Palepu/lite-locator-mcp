@@ -273,11 +273,14 @@ class Hits(list):
 
 
 class Locator:
-    def __init__(self, lam=0.01, model_dir=None):
+    def __init__(self, lam=0.01, model_dir=None, per_element=False):
         """lam: the RL cut policy's price per candidate (0.005 = more candidates and higher recall, 0.02 = fewer).
-        model_dir: an ONNX bundle folder; default is the one shipped in the package."""
+        model_dir: an ONNX bundle folder; default is the one shipped in the package.
+        per_element: embed each element alone and cache it by text across pages (faster, order-independent; see
+        LiteRanker.first). Off by default: it changes about 9% of top-1 picks, so it waits for a site bench."""
         from .lite import LiteRanker, bundle_dir
         self.lam, self.rk = lam, LiteRanker(model_dir or bundle_dir())
+        self.rk.per_element = per_element
 
     def _rank(self, step, docs, cap, els=None):
         s, lg = rank_step(self.rk, step, docs, ("page", hash(tuple(docs))))  # same page -> embeddings reused

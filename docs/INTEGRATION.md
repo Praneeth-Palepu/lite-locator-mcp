@@ -113,11 +113,15 @@ from lite_locator.runner import TestRunner
 runner = TestRunner(llm, planner=json_mode_llm)   # your LangChain chat model; planner optional (JSON mode helps)
 result = runner.run(page, manual_test_case_text)   # sync Playwright page
 result.passed, result.log, result.usage
+result.usd, result.cached_share                  # cost of the case in USD (None if a model has no price), cached input share
 open("case.spec.js", "w").write(result.spec("Case title"))
 ```
 
 - One LLM call plans the case into steps; the library finds and acts on each element, and asks the LLM a ~300-token
   question (step + short list) only when it is unsure. Verify steps are checked in the browser by code.
+- Cost: `result.usage` counts calls, input, output, cached-input and cache-write tokens and USD per call kind. Prices for
+  Claude models are built in; for any other model pass `TestRunner(llm, prices={"my-model": (input, cached_input,
+  cache_write, output)})` in USD per million tokens. An unpriced model gives `result.usd = None`, never a guess.
 - Failed case: run it again with `TestRunner(llm, strict=True)` (the LLM chooses every element): the healer.
 - Command line for a whole suite: `python examples/run_test_cases.py --cases cases.txt --out specs/ --check-scripts`.
 
