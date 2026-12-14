@@ -499,15 +499,22 @@ class Result:
 _REPEATABLE = re.compile(r"^await (.+?)\.(?:fill|click|check|uncheck|selectOption|dblclick|hover|pressSequentially)\(")
 
 
+_DLG_WORD = r"(?:alert|confirm(?:ation)?|prompt|dialog|pop-?up|box|window|message)"
+
+
 def _dialog_answer(step):
     """How the step answers the browser dialog its click opens, when the sentence says so: "click Launch confirm and
     dismiss it" -> ("dismiss", None); "click Launch prompt and type Zed then accept" -> ("accept", "Zed"). None: the
     default, accept (what a user pressing OK does)."""
     t = step or ""
-    m = re.search(r"\b(?:and|then|,)\s+(?:type|enter)\s+['\"]?(.+?)['\"]?\s+(?:and|then)\s+(?:accept|confirm|ok)\b", t, re.I)
+    m = re.search(r"\b(?:and|then|,)\s+(?:type|enter)\s+['\"]?(.+?)['\"]?,?\s+(?:and\s+|then\s+)+(?:accept|confirm|ok)\b", t, re.I)
     if m:
-        return "accept", m[1].strip()
-    if re.search(r"\b(?:and|then|,)\s+(?:dismiss|cancel|decline|reject)\b(?:\s+(?:it|the\s+\w+|this))?\s*$", t.strip(" ."), re.I):
+        # the value only: "type Asha in the pop-up, then accept it" -> Asha (not "Asha in the pop-up,")
+        v = re.sub(r"\s+(?:in|into|in\s+to)\s+(?:the|this|that)\s+(?:[\w-]+\s+){0,2}" + _DLG_WORD + r"\s*,?$", "",
+                   m[1].strip(), flags=re.I)
+        return "accept", v.strip(" ,'\"")
+    if re.search(r"\b(?:and|then|,)\s+(?:dismiss|cancel|decline|reject)\b(?:\s+(?:it|this|that|the\s+(?:[\w-]+\s+){0,2}?"
+                 r"(?:[\w-]+)))?\s*$", t.strip(" ."), re.I):
         return "dismiss", None
     return None
 
@@ -621,6 +628,26 @@ def _usage_of(m, llm):
         cwrite = int(getattr(u, "cache_creation_input_tokens", 0) or 0)
         return int(u.input_tokens) + cread + cwrite, int(getattr(u, "output_tokens", 0) or 0), cread, cwrite, model
     return None, 0, 0, 0, model
+
+
+def _same_step(a, b):
+    """Two plan steps that do the same thing: the same sentence, or the same action on the same target / value."""
+    norm = lambda x: re.sub(r"\W+", " ", str(x or "").lower()).strip()      # noqa: E731
+    if a.get("step") and norm(a.get("step")) == norm(b.get("step")):
+        return True
+    if a.get("op") != b.get("op"):
+        return False
+    ta, tb = norm(a.get("target")), norm(b.get("target"))
+    va, vb = norm(a.get("value")), norm(b.get("value"))
+    return bool((ta or va) and ta == tb and va == vb)
+
+
+def _left_out(old, new):
+    """The steps of the case (planned from it, `_case`) after the last old step the repair still does, which the repair
+    does not do at all: a repair that writes the steps still to run may stop early and drop the rest of the case."""
+    last = max((j for j, o in enumerate(old) if any(_same_step(o, n) for n in new)), default=-1)
+    return [dict(o) for o in old[last + 1:]
+            if o.get("_case") and not o.get("_healed") and not any(_same_step(o, n) for n in new)]
 
 
 def _pinned(s):
@@ -865,6 +892,8 @@ class TestRunner:
         for i, s in enumerate(steps):
             if s.pop("_echo", None):
                 self.plan_issues.append(dict(index=i + 1, op=s.get("op"), reason="value was the control's own label"))
+        for s in steps:
+            s["_case"] = True       # from the case itself: a repair may reword it, never silently drop it
         self._emit("plan", steps=len(steps), issues=len(self.plan_issues))
         return steps
 
@@ -3608,6 +3637,13 @@ class TestRunner:
                         new = None
                     self.events.append(f"replan: {s.get('step')!r} failed ({info[:80]}); {len(new or [])} new step(s)")
                     if new:
+                        kept = _left_out(steps[i:end], new)
+                        if kept:
+                            # the repair rewrote the steps still to run but left later steps of the case out: they stay
+                            # (a repair fixes the way, it does not shorten the case)
+                            new = new + kept
+                            self.events.append(f"replan kept {len(kept)} later step(s) of the case the repair left out: "
+                                               + "; ".join(repr(x.get("step")) for x in kept[:4]))
                         s["_healed"] = True        # the repaired steps that follow take its place in a replay
                         new[0]["_repair"] = True
                         steps[i:end] = new

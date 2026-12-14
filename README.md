@@ -129,6 +129,12 @@ code, and a value mismatch is shown to the LLM before the step fails; values com
 the model's copy of it. Step types: open, click, type, type_keys, select, check, uncheck, press, back, hover, scroll, upload, drag, wait,
 switch_tab, close_tab, save, and the checks verify text / absent / URL / value / count.
 
+### New in 0.3.4: no silent shortening, cleaner pop-up answers
+
+- **A repair can no longer drop the rest of the case.** If a repair rewrites the remaining steps and stops early, the
+  case's later steps are kept and still run, so a run cannot pass without doing the whole case.
+- **Pop-up answers:** "type Asha in the pop-up, then accept it" answers `Asha`; "cancel the pop-up" dismisses it.
+
 ### New in 0.3.3: fewer LLM calls, the script is the check, cost in USD
 
 - **The exported script replaces the replay.** When Node is present (`script_check`), a passing run's script is run on its

@@ -2,6 +2,26 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## 0.3.4 (2026-12-14)
+**Why:** runs in Locator Studio (a web front end over the library) with a final review of each script against its case
+found a false pass and two wrong pop-up answers. Nothing here knows any site.
+- **A repair never silently shortens the case.** A repair rewrites the steps still to run; when it stopped early, the
+  rest of the case was dropped and the run could pass without doing it (a pop-ups case passed without its last eight
+  steps: a new tab and two checkboxes). Steps planned from the case (`_case`) that come after the last step the repair
+  still does, and that the repair does not do in any words, are now kept after the repair's own steps, with an event
+  (`replan kept N later step(s) ...`). Steps the repair rewrote in the middle, and steps an earlier repair added, are
+  still the model's to change.
+- **A pop-up's typed value is the value only:** "type Asha in the pop-up, then accept it" answers `Asha`, not
+  `Asha in the pop-up,` (also "into the prompt", "in the dialog", quotes, a comma before "then").
+- **"Cancel the pop-up" dismisses it**, as do "cancel the confirm dialog" and similar wordings; before, a hyphenated or
+  two-word object after "cancel" was not recognised and the dialog was accepted.
+
+**How it was checked:** 12 new tests (`tests/test_fix_034.py`), among them the false pass itself on a local page (a
+repair that writes one step of three: the later checks now run and hold). Proof audit: with the guard undone the
+test passes after 2 of 5 steps (the false pass), with the old dialog parsing 6 tests fail. The full suite and all
+release checks are in `ci/reports/0.3.4.md`. Not benchmarked on new sites: these are correctness fixes, and 0.3.3's
+bench numbers stand.
+
 ## 0.3.3 (2026-12-14)
 **Why:** a code review of 0.3.2 found work done twice and cost that could not be read: a passing run was replayed in
 the browser and then its script was run as well, replays asked the LLM again about elements it had already chosen, and
