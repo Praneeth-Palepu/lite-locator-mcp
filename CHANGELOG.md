@@ -2,6 +2,36 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## 0.3.5 (2026-12-14)
+**Why:** an expected result that none of the fixed checks (text shown, text absent, URL, one value, a count) can prove
+as written was squeezed into the nearest one, and the run passed on the weaker check: "every product shown is a hammer"
+became "at least one product is shown". The same happens to "sorted by price", "the total is the sum of the lines",
+"none of the items is out of stock", "the selected day is highlighted". No word in the step decides anything here: the
+planner, which reads the sentence, says what its check proves, and the library gives it a check that can prove the rest.
+- **`verify_condition(target, value=the expected result in the case's words)`**, a new step type. The model is shown the
+  page (an outline of the visible elements with their ids, classes, test attributes and text, and its repeated groups)
+  and writes a small check that runs in the page and returns `{pass, checked, detail}`. It runs on the real page during
+  the run (waiting for late content), and goes into the script as it ran (`expect.poll(... page.evaluate(...))`), so the
+  script needs no model. A check that looked at no element fails; a failing check goes back to the model once with what
+  it returned, and the model either corrects its check or says the page does not meet the expectation. A replay reuses
+  the check that held, with no new question.
+- **The planner says what each check proves:** every verify step carries `"proves": "all"` or `"part"`. A check marked
+  `part` is followed by a `verify_condition` on the whole expected result. Nothing else triggers it.
+- **`toMatchVisualExpectation(sentence)`** for what the page's data cannot show (a colour, a layout, an image): the model
+  says so instead of writing a check; the runner then judges a screenshot with the model it is given for pictures
+  (`TestRunner(vision=...)`), and without one the step fails and says so. The script defines the matcher itself
+  (`expect.extend`), judges with the Anthropic or OpenAI SDK (`ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` with
+  `LITE_LOCATOR_JUDGE_MODEL`), caches verdicts by expected result + screenshot in `.lite-locator-judge.json`, and fails on
+  an unsure answer. Only scripts with such a step need a key.
+
+**How it was checked:** 12 new tests on a local page (`tests/test_conditions_035.py`): every item matches, a total equal
+to the sum of its lines, an alphabetical list, a check that looked at nothing (fails), a wrong check corrected once, the
+model saying the page does not meet it, a visual expectation without and with a picture model, an unsure verdict
+(fails), a replay that asks nothing, a plan whose "All Runs" step and "all runs are shown" check trigger nothing while a
+count marked `part` gets a full check, and the exported check run in plain Playwright (passes on the page, fails when the
+condition is broken). Proof audit: undoing the "checked nothing" guard, the `proves` handling or the second attempt each
+fails its test.
+
 ## 0.3.4 (2026-12-14)
 **Why:** runs in Locator Studio (a web front end over the library) with a final review of each script against its case
 found a false pass and two wrong pop-up answers. Nothing here knows any site.

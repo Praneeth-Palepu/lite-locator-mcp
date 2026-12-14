@@ -129,6 +129,16 @@ code, and a value mismatch is shown to the LLM before the step fails; values com
 the model's copy of it. Step types: open, click, type, type_keys, select, check, uncheck, press, back, hover, scroll, upload, drag, wait,
 switch_tab, close_tab, save, and the checks verify text / absent / URL / value / count.
 
+### New in 0.3.5: any expected result can be checked
+
+- **Expected results the fixed checks cannot express** ("every product shown is a hammer", "sorted by price", "the total
+  is the sum of the lines") are no longer squeezed into a weaker check. The planner says what each check proves; for the
+  rest the model writes a check that runs on the real page and goes into the script as plain Playwright code, so the
+  script still needs no model. A check that looked at nothing fails.
+- **`toMatchVisualExpectation(sentence)`** for what only the rendering shows (a colour, a layout, an image): judged from a
+  screenshot by a model that reads pictures, cached per screenshot, unsure = fail. Only scripts with such a step need a
+  model key.
+
 ### New in 0.3.4: no silent shortening, cleaner pop-up answers
 
 - **A repair can no longer drop the rest of the case.** If a repair rewrites the remaining steps and stops early, the

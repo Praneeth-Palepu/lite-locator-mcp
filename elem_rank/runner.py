@@ -47,6 +47,8 @@ hover(target) | scroll(target=element to bring into view, or value=down|up|top|b
 upload(target=the file field, value=file path) | drag(target=what to drag, value=where to drop it) |
 wait(value=seconds, or the text to wait for) | switch_tab(value=first|last|previous|text in the tab title or URL) |
 close_tab | verify_count(target=what is counted, value=number, "at least N" or "at most N") |
+verify_condition(target=the part of the page it is about, value=the expected result in the test case's own words) =
+an expected result none of the other checks can prove as written; the runner works out on the page how to check it |
 fill_form(target=which form, optional; value=the details the test case gives, if any) = "fill in the address /
 details / the required fields" when the test case does not list each field
 "step" is the original sentence. target describes the element in plain words. "X is listed / shown" -> verify_text
@@ -80,6 +82,8 @@ the page shows (an order number) in a later step, add save(target=where it is sh
 {variable name} in the later step's value. A click whose effect is not visible on the page (copy a coupon code, track
 an event) carries "no_effect": true, so the runner does not take it for a wrong element.
 "For each of the first 3 items" = write those steps out 3 times.
+Every verify step also carries "proves": "all" when the check, as written, proves the whole expected result it comes
+from, or "part" when it proves only some of it; the runner then checks the rest of that expected result too.
 Answer with JSON only.
 
 Test case:
@@ -492,7 +496,8 @@ class Result:
                 body += f"\n  // NOT RECORDED: step failed: {bad['step']}: {info}"
             for k in self.not_run:      # what the script is missing is listed, not silently shorter
                 body += f"\n  // NOT RUN: {k}"
-        return (f"import {{ test, expect }} from '@playwright/test';\n\n"
+        helper = VISUAL_HELPER if "toMatchVisualExpectation(" in body else ""
+        return (f"import {{ test, expect }} from '@playwright/test';\n{helper}\n"
                 f"{fn}({_q(title)}, async ({{ page }}) => {{\n{body}\n}});\n")
 
 
@@ -573,7 +578,8 @@ def _guard_repeats(lines):
     return out
 
 
-EXTRA_OPS = {"scroll", "upload", "drag", "wait", "verify_count", "switch_tab", "close_tab", "save", "fill_form"}
+EXTRA_OPS = {"scroll", "upload", "drag", "wait", "verify_count", "switch_tab", "close_tab", "save", "fill_form",
+             "verify_condition"}
 VAR = re.compile(r"\{([A-Za-z_]\w*)\}")
 
 
@@ -648,6 +654,60 @@ def _left_out(old, new):
     last = max((j for j, o in enumerate(old) if any(_same_step(o, n) for n in new)), default=-1)
     return [dict(o) for o in old[last + 1:]
             if o.get("_case") and not o.get("_healed") and not any(_same_step(o, n) for n in new)]
+
+
+def _first_json(text):
+    """The first JSON object in a model's answer (code fences and text around it ignored)."""
+    text = str(text or "")
+    a = text.find("{")
+    if a < 0:
+        raise ValueError(f"no JSON in {text[:120]!r}")
+    return json.JSONDecoder().raw_decode(text[a:])[0]
+
+
+VISUAL_HELPER = """import fs from 'fs';
+import crypto from 'crypto';
+
+// lite-locator: an AI judgement for expected results the page's data cannot show (a colour, a layout, an image).
+// Needs ANTHROPIC_API_KEY (npm i @anthropic-ai/sdk), or OPENAI_API_KEY and LITE_LOCATOR_JUDGE_MODEL (npm i openai).
+// Verdicts are kept in .lite-locator-judge.json by expected result + screenshot: an unchanged page is not asked again.
+// An unsure answer fails.
+expect.extend({
+  async toMatchVisualExpectation(target, expectation) {
+    const png = await target.screenshot();
+    const key = crypto.createHash('sha256').update(expectation).update(png).digest('hex');
+    const file = '.lite-locator-judge.json';
+    const cache = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    let v = cache[key];
+    if (!v) {
+      const q = 'Look at this screenshot of a web page. Expected result: "' + expectation + '". Does the screenshot show ' +
+        'that it holds? Answer with JSON only: {"verdict": "pass" or "fail" or "unclear", "reason": "one sentence"}';
+      const b64 = png.toString('base64');
+      let text = '';
+      if (process.env.ANTHROPIC_API_KEY) {
+        const { default: Anthropic } = await import('@anthropic-ai/sdk');
+        const r = await new Anthropic().messages.create({
+          model: process.env.LITE_LOCATOR_JUDGE_MODEL || 'claude-haiku-5-5', max_tokens: 300,
+          messages: [{ role: 'user', content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: b64 } }, { type: 'text', text: q }] }] });
+        text = r.content.filter(c => c.type === 'text').map(c => c.text).join('');
+      } else if (process.env.OPENAI_API_KEY && process.env.LITE_LOCATOR_JUDGE_MODEL) {
+        const { default: OpenAI } = await import('openai');
+        const r = await new OpenAI().chat.completions.create({ model: process.env.LITE_LOCATOR_JUDGE_MODEL,
+          messages: [{ role: 'user', content: [{ type: 'text', text: q },
+            { type: 'image_url', image_url: { url: 'data:image/png;base64,' + b64 } }] }] });
+        text = r.choices[0].message.content || '';
+      } else {
+        return { pass: false, message: () => 'toMatchVisualExpectation needs ANTHROPIC_API_KEY, or OPENAI_API_KEY and LITE_LOCATOR_JUDGE_MODEL' };
+      }
+      try { v = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); }
+      catch { v = { verdict: 'unclear', reason: text.slice(0, 200) }; }
+      if (v.verdict === 'pass' || v.verdict === 'fail') { cache[key] = v; fs.writeFileSync(file, JSON.stringify(cache, null, 1)); }
+    }
+    return { pass: v.verdict === 'pass', message: () => 'expected: ' + expectation + '\\nverdict: ' + v.verdict + ': ' + v.reason };
+  },
+});
+"""
 
 
 def _pinned(s):
@@ -788,8 +848,8 @@ class TestRunner:
         return text
 
     def _ask(self, prompt, kind):
-        llm = self.planner if kind in ("plan", "replan", "reach") else self.llm     # the thinking model, used rarely
-        system = self.system if kind in ("plan", "replan", "reach") else None
+        llm = self.planner if kind in ("plan", "replan", "reach", "check") else self.llm     # the thinking model, used rarely
+        system = self.system if kind in ("plan", "replan", "reach", "check") else None
         if hasattr(llm, "invoke"):
             m = llm.invoke([("system", system), ("human", prompt)] if system else prompt)
         elif system and _takes_system(llm):
@@ -1031,7 +1091,14 @@ class TestRunner:
             if q in shared and s.get("target"):
                 q = f"{verbs.get(s.get('op'), '')} {s['target']}".strip()
             s["query"] = ANY.sub("the first", q)     # "add any phone" = the first one listed
-        return steps
+        out = []
+        for s in steps:     # the planner's own word: this check proves only part of the expected result it comes from
+            out.append(s)
+            if (s.get("op") or "").startswith("verify") and s.get("op") != "verify_condition" \
+                    and str(s.get("proves") or "").lower() == "part" and s.get("step"):
+                out.append(dict(step=s["step"], op="verify_condition", target=s.get("target"), value=s["step"],
+                                query=s.get("query"), **({"_case": True} if s.get("_case") else {})))
+        return out
 
     # ---------- choosing an element ----------
     @staticmethod
@@ -2200,6 +2267,143 @@ class TestRunner:
             return page.evaluate(cls.LIST_JS, [w for w in words if len(w) > 2])
         except Exception:
             return None
+
+    OUTLINE_JS = """(limit) => {
+      const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'LINK', 'META', 'PATH', 'DEFS']);
+      const seen = (e) => { const r = e.getBoundingClientRect(); const st = getComputedStyle(e);
+        return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+      const out = []; let size = 0;
+      const walk = (e, d) => {
+        if (size > limit || skip.has(e.tagName) || !seen(e)) return;
+        const a = [];
+        if (e.id) a.push('#' + e.id);
+        for (const c of [...e.classList].slice(0, 2)) a.push('.' + c);
+        for (const n of e.getAttributeNames()) if (/^(data-test|data-testid|data-qa|role|aria-label|aria-selected|aria-checked|aria-disabled|name|type|href|alt|title|disabled|checked|value)$/.test(n))
+          a.push(n + '=' + String(e.getAttribute(n)).slice(0, 40));
+        const own = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(' ').slice(0, 80);
+        const line = '  '.repeat(Math.min(d, 12)) + e.tagName.toLowerCase() + (a.length ? '[' + a.join(' ') + ']' : '') + (own ? ' "' + own + '"' : '');
+        if (a.length || own || e.children.length > 1) { out.push(line); size += line.length; }
+        for (const c of e.children) walk(c, d + 1);
+      };
+      walk(document.body, 0);
+      return out.join('\\n');
+    }"""
+
+    CHECK = """A test runner is checking one expected result of a manual test case on the page it is on. The usual checks
+(a text is shown, a value, a count) cannot prove it as written, so you write the check.
+
+Expected result: @WANT@
+The part of the page it is about: @WHERE@
+Page: @URL@ (@TITLE@)
+Repeated groups on the page (selector, how many visible, sample text):
+@GROUPS@
+The visible page, as an outline (tag[#id .class attributes] "own text"):
+@OUTLINE@
+
+Write a JavaScript function with no arguments that runs inside the page (document is available, Playwright is not) and
+returns {pass: true or false, checked: how many elements it actually looked at, detail: one short line of what it saw,
+such as the values it compared}. It must check exactly what the expected result says, no more and no less, on visible
+elements, using selectors that appear in the outline above (ids, classes, data-test attributes, roles), never guessed
+ones. A check that looked at nothing does not pass.
+If the expected result is about how the page looks and nothing in the page's data says it (a colour, a layout, the
+content of an image), do not write code: answer {"kind": "visual", "why": "one sentence"}.
+Answer with JSON only: {"kind": "code", "code": "() => { ... }"}"""
+
+    CHECK_AGAIN = """Your check returned: @GOT@
+Either the page really does not meet the expected result, or your check is wrong (a wrong selector, looked at the wrong
+elements, compared the wrong thing). Decide from the outline. Answer with JSON only: {"kind": "code", "code": "..."} with
+a corrected check, or {"kind": "fails", "why": "one sentence: what the page shows instead"}."""
+
+    VISUAL_Q = ('Look at this screenshot of a web page. Expected result: "@WANT@". Does the screenshot show that it holds? '
+                'Answer with JSON only: {"verdict": "pass" or "fail" or "unclear", "reason": "one sentence"}')
+
+    def _run_check(self, page, code):
+        """Evaluate a page check until it passes or the wait runs out; the last result, or an error text."""
+        last = {}
+
+        def once():
+            nonlocal last
+            r = page.evaluate(code)
+            if not isinstance(r, dict):
+                raise ValueError(f"the check returned {str(r)[:80]!r}, not {{pass, checked, detail}}")
+            last = r
+            return bool(r.get("pass")) and int(r.get("checked") or 0) > 0
+        try:
+            once()
+        except Exception as e:
+            return False, f"the check failed to run: {str(e)[:200]}"
+        ok = bool(last.get("pass")) and int(last.get("checked") or 0) > 0 or self._until(once)
+        if not ok and last.get("pass") and not int(last.get("checked") or 0):
+            return False, "the check looked at no element (checked 0), so it proves nothing"
+        return ok, f"pass={bool(last.get('pass'))}, checked={last.get('checked')}, detail={str(last.get('detail'))[:200]}"
+
+    def _op_verify_condition(self, page, s, v, lines):
+        """verify_condition(target, value): an expected result no fixed check proves as written. The model writes a check
+        that runs in the page against what the page shows (no guessed selectors: it is given the page's outline and its
+        repeated groups); it runs here, on the real page, and goes into the script as it ran, so the script needs no
+        model. Only an expectation the page's data cannot show (a colour, a layout, an image) is judged from a screenshot,
+        and only when the runner has a model that reads pictures (vision=); unsure is a failure."""
+        want = str(v or s.get("step") or "").strip()
+        if not want:
+            return False, "the check has no expected result", "-"
+        code = s.get("_check_code")        # a replay: the check that held last time, no new question
+        if code:
+            ok, info = self._run_check(page, code)
+            if ok:
+                self._write_check(lines, want, code)
+                return True, info, "recovery"
+        try:
+            outline = page.evaluate(self.OUTLINE_JS, 9000)[:9000]
+        except Exception:
+            outline = ""
+        groups = "\n".join(f"{g['css']} ({g.get('count', '?')} visible): {str(g.get('sample', ''))[:80]}"
+                           for g in (self._groups(page) or [])[:12]) or "(none)"
+        prompt = (self.CHECK.replace("@WANT@", want).replace("@WHERE@", str(s.get("target") or "the page"))
+                  .replace("@URL@", page.url).replace("@TITLE@", page.title()).replace("@GROUPS@", groups)
+                  .replace("@OUTLINE@", outline))
+        info = ""
+        for _ in range(2):
+            try:
+                ans = _first_json(self._ask(prompt, "check"))
+            except Exception as e:
+                return False, f"the check could not be written: {str(e)[:120]}", "-"
+            kind = str(ans.get("kind") or "").lower()
+            if kind == "fails":
+                return False, f"expected {want!r}: {str(ans.get('why') or info)[:200]}", "-"
+            if kind == "visual":
+                return self._judge_visual(page, want, lines)
+            code = str(ans.get("code") or "").strip()
+            if not re.match(r"^(?:\(\s*\)\s*=>|function\s*\()", code):
+                info = "the answer held no function"
+            else:
+                ok, info = self._run_check(page, code)
+                if ok:
+                    s["_check_code"] = code
+                    self._write_check(lines, want, code)
+                    return True, info, "check"
+            prompt = prompt + "\n\nYou answered: " + json.dumps(ans)[:3000] + "\n" + self.CHECK_AGAIN.replace("@GOT@", info)
+        return False, f"expected {want!r}: {info}", "-"
+
+    @staticmethod
+    def _write_check(lines, want, code):
+        lines.append(f"// check: {want}")
+        lines.append(f"await expect.poll(async () => {{ const r = await page.evaluate({code}); "
+                     f"return r && r.pass === true && r.checked > 0; }}, {{ message: {_q(want)} }}).toBe(true);")
+
+    def _judge_visual(self, page, want, lines):
+        if not self.vision:
+            return False, (f"{want!r} can only be judged by looking at the page; the runner has no model that reads "
+                           "pictures (TestRunner(vision=...))"), "-"
+        try:
+            txt = self.vision(page.screenshot(full_page=False), self.VISUAL_Q.replace("@WANT@", want))
+            ans = _first_json(txt if isinstance(txt, str) else getattr(txt, "content", str(txt)))
+        except Exception as e:
+            return False, f"the visual judgement failed: {str(e)[:150]}", "-"
+        verdict = str(ans.get("verdict") or "unclear").lower()
+        if verdict != "pass":
+            return False, f"visual judgement {verdict}: {str(ans.get('reason'))[:200]}", "-"
+        lines.append(f"await expect(page).toMatchVisualExpectation({_q(want)});")
+        return True, f"visual judgement pass: {str(ans.get('reason'))[:200]}", "vision"
 
     def _op_verify_count(self, page, s, v, lines):
         """A count that failed leaves nothing in the script: its line described a page state that never held, and
