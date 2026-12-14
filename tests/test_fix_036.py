@@ -58,7 +58,8 @@ def test_a_decline_step_the_planner_wrote_as_a_dialog_clicks_the_in_page_popup(p
 def test_a_real_browser_dialog_is_still_answered_by_the_click_that_opened_it(page, site):
     steps = _fold_dialog_steps([{"step": "Open", "op": "open", "value": f"{site}/offer.html"},
                                 {"step": "Click Remove coffee", "op": "click", "target": "Remove coffee button"},
-                                {"step": "Cancel the confirm dialog", "op": "click", "target": "Cancel button of the dialog"},
+                                {"step": "Cancel the confirm dialog", "op": "click",
+                                 "target": "Cancel button of the dialog"},
                                 {"step": "Cancelled", "op": "verify_text", "value": "Cancelled"}])
     res = _run(page, steps, _picker("Remove coffee"))
     assert res.passed, res.log

@@ -2864,7 +2864,7 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
         for item in list(pend):
             w = item[0]
             cond = str(w["if_text"])
-            if self._until(lambda: self._where(page, cond) is not None, limit=1.0):
+            if self._until(lambda c=cond: self._where(page, c) is not None, limit=1.0):
                 pend.remove(item)
                 n0 = len(lines)
                 try:
