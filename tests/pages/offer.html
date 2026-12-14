@@ -1,0 +1,10 @@
+<!doctype html><title>Shop</title><body><h1>Shop</h1>
+<button id="add" onclick="document.getElementById('offer').hidden=false">Add coffee</button>
+<div id="offer" class="promo" hidden><p>Special offer: an extra cup for half price?</p>
+  <button onclick="document.getElementById('offer').hidden=true;document.getElementById('s').textContent='Offer taken'">Yes, please</button>
+  <button onclick="document.getElementById('offer').hidden=true;document.getElementById('s').textContent='Offer declined'">No thanks</button>
+</div>
+<p id="s">No answer yet</p>
+<button onclick="if (confirm('Really?')) document.getElementById('s').textContent='Confirmed';
+  else document.getElementById('s').textContent='Cancelled'">Remove coffee</button>
+</body>

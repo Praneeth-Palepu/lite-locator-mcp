@@ -8,7 +8,7 @@
   ],
   "plan": "A browser dialog (alert, confirm, prompt) is not part of the page: never write a step that clicks its OK or Cancel, and never press Enter or Escape for it. Say the answer in the click that opens it: 'Click Launch confirm and dismiss it', 'Click Launch prompt and type Zed then accept'. The default is accept. Then check the text the page shows.",
   "evidence": "dialog pages on two sites: planner wrote 'press Escape' or 'click OK of the dialog'; the runner accepted every dialog, 16 calls, fail.",
-  "runner": "_dialog_answer, _fold_dialog_steps (clicks, typing, and a press of Escape = dismiss / Enter = accept; with no browser dialog the key is pressed on the page)",
+  "runner": "_dialog_answer, _fold_dialog_steps (clicks, typing, and a press of Escape = dismiss / Enter = accept; with no browser dialog the key is pressed on the page); 0.3.6: the answering steps stay in the plan (_answers_dialog) and are skipped only if the click really opened a browser dialog, else clicked on the page (in-page offer pop-ups)",
   "fixture": "tests/pages/dialogs.html",
   "test": "tests/test_dialog_answers_027.py"
  },

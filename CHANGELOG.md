@@ -2,6 +2,46 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## 0.3.6 (2026-12-14)
+**Why:** reviewing generated scripts against their cases found three generic gaps. An offer pop-up drawn in the page was
+handled as a browser dialog and never clicked, so a coffee-cart run did not decline the offer. A sort check was exported
+as a page.evaluate one-liner a reviewer could not read. And a hover target was located through its hidden caption
+(`div.figure` filtered by `hasText: "name: user1"`), which is the very text the case expects to appear after the hover.
+No word list and no site is involved in any fix; the token cost of a run does not grow.
+- **In-page pop-ups vs browser dialogs, decided by what happened.** The planner's "accept / dismiss / decline the
+  pop-up" steps are still folded into the click that opens a dialog (the click answers it), but they now stay in the
+  plan, marked. If that click really opened a browser dialog, the step is done ("answered in the browser dialog ...").
+  If not, the pop-up is part of the page and the step runs as a normal click on its button. No extra LLM call.
+- **Readable checks.** The check prompt (`verify_condition`) offers a second answer form: `{"kind": "texts", "checks":
+  [{css, text}]}` for "these elements show these texts". Each selector must match exactly one visible element showing
+  exactly that text (polled; otherwise the model is told what it matched, as for code checks). It is exported as plain
+  `await expect(page.locator(css)).toHaveText(text)` lines and reused on replay without asking. Conditions over many
+  elements still use a written check. About 70 more input tokens on check calls only; the texts answer is shorter than
+  a code answer, so a check call's output tokens go down.
+- **Only visible text names a card.** The card title that scopes a repeated element ("User Avatar" x3) is taken from
+  visible headings and text only, so a hover-only caption (or any hidden text) can no longer become part of a locator.
+  Without a visible title the locator falls back to position (`.nth(0)` for the first picture), as the case says.
+- **A conditional step whose pop-up comes later is not lost.** A step that runs only when a text is shown ("decline the
+  offer if it is shown") was checked once at its turn; when a later action brought the pop-up (the offer comes with
+  the third item), nothing answered it. A skipped one now keeps watching through the next three actions, up to the
+  next check, and runs right after the action that brought its text (in the script too, still under its `if`).
+  No LLM call.
+- **A check asked for twice in a row is written once.** A repair that asks for the same expected result again (in
+  other words, after a first check already held) no longer repeats it in the script.
+- **"Dismiss it" never opens a dialog itself:** a click that answers a pop-up is not taken as the click that opened
+  the next one (no more "Dismiss it and dismiss it" steps).
+
+**How it was checked:** 15 new tests (`tests/test_fix_036.py`) on local pages: an offer pop-up declined by clicking it,
+a real confirm still answered by the opening click (typed prompt answers too), texts checks exported as `toHaveText`
+(and run in plain Playwright: passes, and fails when the text is changed), a wrong text and an ambiguous selector told
+to the model, a replay that asks nothing, the hover locator with no hidden caption, an offer that appears two steps after its decline step (declined right
+after it appears; not watched past the next check), and a repeated check written once. Proof audit: with the 0.3.5
+extractor the hover test fails with exactly the reviewed script's line. Live (small hosted model, through Locator
+Studio): the sort / hover / key-press case on the-internet passed for USD 0.0155 with `toHaveText` checks and
+`.nth(0)` for the first picture; a coffee-cart run before the late-pop-up fix kept the decline step but ran it before
+the offer appeared (reported incomplete by the review), which is what led to that fix. Full suite and release checks:
+`ci/reports/0.3.6.md`.
+
 ## 0.3.5 (2026-12-14)
 **Why:** an expected result that none of the fixed checks (text shown, text absent, URL, one value, a count) can prove
 as written was squeezed into the nearest one, and the run passed on the weaker check: "every product shown is a hammer"

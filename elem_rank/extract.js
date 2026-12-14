@@ -168,12 +168,14 @@
   // that one copy. Title = its first heading, else a title/name-like class, else its first meaningful text.
   const groups = new Map();
   out.forEach((e, i) => { const k = e.role + '|' + (e.name || '').toLowerCase(); if (e.name || /^(checkbox|radio|switch)$/.test(e.role)) (groups.get(k) || groups.set(k, []).get(k)).push(i); });
+  // Only text the user can see names a card: a caption that appears on hover (or any hidden text) is often what the
+  // test expects to see afterwards, and a locator scoped by it would find the element by its expected result.
   const cardTitle = (box, el) => {
     const own = (el.innerText || '').trim();
-    const pick = (q) => [...box.querySelectorAll(q)].filter(n => !el.contains(n) && !n.contains(el))
+    const pick = (q) => [...box.querySelectorAll(q)].filter(n => !el.contains(n) && !n.contains(el) && visible(n))
       .map(n => clean(n.innerText, 90)).find(t => t.length >= 3 && t !== own);
     return pick('h1,h2,h3,h4,h5,h6,[role=heading]') || pick('[class*=title i],[class*=name i],[class*=heading i]') ||
-      [...box.querySelectorAll('*')].filter(n => !n.children.length && !el.contains(n)).map(n => clean(n.innerText, 90))
+      [...box.querySelectorAll('*')].filter(n => !n.children.length && !el.contains(n) && visible(n)).map(n => clean(n.innerText, 90))
         .find(t => t.length >= 6 && t !== own && !/^[\d\s¥$€£₹.,:/-]+$/.test(t)) || '';
   };
   for (const idxs of groups.values()) {

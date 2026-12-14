@@ -4,7 +4,7 @@ Runs manual test cases on any website and writes Playwright scripts, at a fracti
 local models (CPU, inside the package) find the page elements for each test step, so the LLM gets a short list instead
 of whole pages, and every passing run's script is run on its own before it counts.
 
-## Status (0.3.5, December 2026)
+## Status (0.3.6, December 2026)
 
 **What a pass means:** the case ran in a real browser *and* the exported Playwright script then passed on its own in a
 new browser. A case that fails is exported as `test.fixme` with the failing step, never as a passing script.
@@ -20,25 +20,30 @@ browser each run):
 | | **0.3.3** | **3 / 3** | **213 s** | **15** | **25k** |
 
 Three runs per site is a small sample: the LLM's own run-to-run spread is larger than the speed gain, so read it as
-"no worse, likely a little faster". 0.3.4 and 0.3.5 change what a run checks, not how it finds elements; they have not
-been through a new A/B benchmark yet.
+"no worse, likely a little faster". 0.3.4 to 0.3.6 change what a run checks and how the script reads, not how it finds
+elements; they have not been through a new A/B benchmark yet.
 
-**What 0.3.4 and 0.3.5 fixed** (found by checking each generated script against its test case):
+**What 0.3.4 to 0.3.6 fixed** (found by checking each generated script against its test case):
 
 | Release | Before | Now |
 |---|---|---|
 | 0.3.4 | A repair that rewrote the remaining steps could stop early, and the run passed without the rest of the case (a pop-ups case passed without its last 8 steps) | The case's later steps are kept and run |
 | 0.3.4 | "type Asha in the pop-up, then accept it" typed `Asha in the pop-up,`; "cancel the pop-up" accepted it | `Asha`; dismissed |
 | 0.3.5 | An expected result no fixed check fits was squeezed into a weaker one ("every product shown is a hammer" became "at least 1 product is shown") | The model writes a check for the real page, exported as plain Playwright code |
+| 0.3.6 | A pop-up drawn inside the page ("decline the offer") was taken for a browser dialog, so its button was never clicked | Decided by what the click did: a browser dialog is answered, an in-page pop-up is clicked |
+| 0.3.6 | "The first row is Bach, Frank" was exported as a block of page code a reviewer could not read | `await expect(page.locator(...)).toHaveText('Bach')` lines; code only for conditions that need it |
+| 0.3.6 | A hover target was located through its hidden caption, the very text the test expects to appear (`filter({ hasText: "name: user1" })`) | Only visible text names an element's card, so nothing is found through the expected result |
+| 0.3.6 | "Decline the offer if it is shown" was checked once, before the action that brings the offer, and then never again | The step keeps watching through the next few actions and runs when the offer appears |
 
-**0.3.5 on live sites** (one run each, small hosted model):
+**0.3.5 and 0.3.6 on live sites** (one run each, small hosted model):
 
 | Case | Result | What was checked |
 |---|---|---|
+| 0.3.6, the-internet.herokuapp.com: sort a table twice, hover the first picture, press Tab (11 steps) | passed, USD 0.0155 | first row "Bach, Frank" then "Smith, John" as plain `toHaveText` lines; the hover locates the first picture by position, not by its hidden caption |
 | practicesoftwaretesting.com: filter by Hammer, sort by price, add the cheapest to the cart (9 steps) | passed, 87 s, 6 LLM calls | "every product shown is a hammer" on all 7 visible products; price and Add to cart on the product page; cart line with quantity 1 |
 | books.toscrape.com (new site): open Travel, 3 expected results | passed, 141 s, 4 LLM calls | "every book listed shows a price in pounds and a star rating" and "has an Add to basket button" on all 11 books |
 
-**Release checks for every version:** about 390 tests on local test pages, in three environments, plus lint, security
+**Release checks for every version:** about 415 tests on local test pages, in three environments, plus lint, security
 and dependency scans and a ranking quality gate (see [Development and release checks](#development-and-release-checks)).
 
 **Known limits today:** long flows on sites it has never seen still fail often; custom dropdowns (react-select style)
@@ -156,6 +161,19 @@ own; default when Node is present), `narrate=True` (print the model's reasoning)
 site), `vision=` (a model that reads screenshots, for visual expectations), `prices=` (USD prices for models the built-in
 table does not know). A step may carry `times: N`, `optional: true` or `if_text: "..."`, and `save` keeps a value the
 page shows (an order number) for later steps as `{name}`.
+
+### New in 0.3.6: in-page pop-ups, readable checks, no locating by the expected result
+
+- **In-page pop-ups:** a step that answers a pop-up ("decline the offer") stays in the plan. If the click before it
+  opened a browser dialog, that dialog is answered and the step has nothing left to do; if the pop-up is part of the
+  page, the step clicks its button. What happened on the page decides, not words in the step.
+- **Readable checks:** when an expected result is "these elements show these texts", the model answers with selector +
+  text pairs, checked on the page and exported as plain `toHaveText` lines. Fewer output tokens than a written check.
+- **No locating by the expected result:** only text a user can see names the card that scopes a repeated element, so a
+  caption that appears on hover is never used to find the element hovered.
+- **Pop-ups that come later:** a step that runs only if a text is shown keeps watching through the next few actions
+  (up to the next check), so an offer that appears with the third item is still declined.
+- A check a repair asks for twice in a row is written once.
 
 ### New in 0.3.5: any expected result can be checked
 

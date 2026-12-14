@@ -1,0 +1,9 @@
+<!doctype html><title>Cups</title><body><h1>Cups</h1>
+<button onclick="add('Tea')">Add Tea</button> <button onclick="add('Latte')">Add Latte</button> <button onclick="add('Mocha')">Add Mocha</button>
+<p id="n">cart (0)</p>
+<div id="offer" hidden><p>Lucky day: an extra Mocha for $4?</p>
+  <button onclick="document.getElementById('offer').hidden=true;document.getElementById('s').textContent='Offer declined'">Nah, skip</button></div>
+<p id="s">No answer yet</p>
+<script>let c = 0; function add(x) { c++; document.getElementById('n').textContent = 'cart (' + c + ')';
+  if (c === 3) document.getElementById('offer').hidden = false; }</script>
+</body>

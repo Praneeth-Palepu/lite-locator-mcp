@@ -41,9 +41,14 @@ def test_dialog_steps_the_planner_wrote_fold_into_the_click_that_opened_them():
              {"step": "Type Zed in the prompt dialog", "op": "type", "target": "text field of the prompt dialog", "value": "Zed"},  # noqa: E501
              c("Accept the prompt dialog", "OK button of the prompt dialog"),
              c("Click Launch modal", "Launch modal button"), c("Click Close", "Close button")]
-    got = [x["step"] for x in _fold_dialog_steps(steps)]
+    out = _fold_dialog_steps(steps)
+    got = [x["step"] for x in out if not x.get("_answers_dialog")]
     assert got == ["Click Launch alert", "Click Launch confirm and dismiss it",
                    "Click Launch prompt and type Zed then accept", "Click Launch modal", "Click Close"]
+    # 0.3.6: the answering steps stay in the plan (marked), for a popup that turns out to be drawn in the page
+    assert [x["step"] for x in out if x.get("_answers_dialog")] == [
+        "Accept the alert", "Dismiss the confirm dialog", "Type Zed in the prompt dialog", "Accept the prompt dialog"]
+    assert not any("_typed" in x for x in out)
 
 
 def test_select_with_a_radio_caption_as_value_checks_that_radio(page, site):

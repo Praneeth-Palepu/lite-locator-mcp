@@ -530,7 +530,10 @@ _DLG = r"\b(?:alert|confirm(?:ation)?|prompt|dialog|pop-?up)\b"
 def _fold_dialog_steps(steps):
     """A browser dialog is not part of the page: no step can click its OK or Cancel. The planner writes "Accept the
     confirm dialog" / "Type Zed in the prompt dialog" as steps of their own; they belong to the click that opened the
-    dialog, which answers it ("... and dismiss it", "... and type Zed then accept")."""
+    dialog, which answers it ("... and dismiss it", "... and type Zed then accept").
+    The folded step stays in the plan, marked _answers_dialog: a popup drawn inside the page (an offer, a cookie box)
+    is not a browser dialog, and there the step is a normal click on the page. It is skipped only when the click before
+    it really opened a browser dialog (decided at run time, see _exec)."""
     out = []
     for s in steps:
         prev = out[-1] if out else None
@@ -545,20 +548,28 @@ def _fold_dialog_steps(steps):
             prev["step"] = f"{base} and dismiss it" if key.startswith("esc") else base
             prev["_key"] = "Escape" if key.startswith("esc") else "Enter"
             continue
-        if prev and prev.get("op") == "click" and re.search(_DLG, text, re.I) and not re.search(r"\b(?:launch|open|show)\b", text, re.I):
-            base = re.sub(r"\s+(?:and|then)\s+(?:dismiss|cancel|accept|type|enter)\b.*$", "", prev.get("step") or "")
+        k = len(out) - 1      # the click that opened the dialog: the last step before the ones already answering it
+        while k >= 0 and out[k].get("_answers_dialog"):
+            k -= 1
+        opener = out[k] if k >= 0 and out[k].get("op") == "click" else None
+        if opener and re.match(r"\s*(?:dismiss|decline|reject)\b", opener.get("step") or "", re.I):
+            opener = None       # a click that answers a popup ("Dismiss it") opened nothing: no "Dismiss it and dismiss it"
+        if opener and re.search(_DLG, text, re.I) and not re.search(r"\b(?:launch|open|show)\b", text, re.I):
+            base = re.sub(r"\s+(?:and|then)\s+(?:dismiss|cancel|accept|type|enter)\b.*$", "", opener.get("step") or "")
             if s.get("op") == "type" and s.get("value"):
-                prev["step"] = f"{base} and type {s['value']} then accept"
-                prev["_typed"] = True
-                continue
-            if s.get("op") == "click" and re.search(r"\b(?:dismiss|cancel|decline|reject|close)\b", text, re.I):
-                prev["step"] = f"{base} and dismiss it"
-                continue
-            if s.get("op") == "click" and re.search(r"\b(?:accept|confirm|ok|okay|yes)\b", text, re.I):
-                if not prev.pop("_typed", None):
-                    prev["step"] = base
-                continue
+                opener["step"] = f"{base} and type {s['value']} then accept"
+                opener["_typed"] = True
+                s["_answers_dialog"] = True
+            elif s.get("op") == "click" and re.search(r"\b(?:dismiss|cancel|decline|reject|close)\b", text, re.I):
+                opener["step"] = f"{base} and dismiss it"
+                s["_answers_dialog"] = True
+            elif s.get("op") == "click" and re.search(r"\b(?:accept|confirm|ok|okay|yes)\b", text, re.I):
+                if not opener.get("_typed"):
+                    opener["step"] = base
+                s["_answers_dialog"] = True
         out.append(s)
+    for s in out:
+        s.pop("_typed", None)
     return out
 
 
@@ -1739,6 +1750,7 @@ class TestRunner:
             self.last_change = res
             self._form_on = self._mark_form(lv) if action in ("fill", "keys") else False
             self.dialogs += [m[2] for m in re.finditer(r"A browser dialog appeared: (['\"])(.*?)\1 \(it was", res)]
+            self._dialog_seen = "dialog appeared" in res
             if s.get("_key") and "dialog appeared" not in res:     # the folded key was for an in-page popup: press it
                 page.keyboard.press(s["_key"])
                 self._settle(page)
@@ -2305,14 +2317,17 @@ returns {pass: true or false, checked: how many elements it actually looked at, 
 such as the values it compared}. It must check exactly what the expected result says, no more and no less, on visible
 elements, using selectors that appear in the outline above (ids, classes, data-test attributes, roles), never guessed
 ones. A check that looked at nothing does not pass.
+If the expected result is that certain elements show certain texts, do not write code: answer
+{"kind": "texts", "checks": [{"css": "CSS selector, from the outline, of exactly one visible element", "text": "its
+exact text"}]} (it becomes a plain assertion a reader can follow).
 If the expected result is about how the page looks and nothing in the page's data says it (a colour, a layout, the
 content of an image), do not write code: answer {"kind": "visual", "why": "one sentence"}.
-Answer with JSON only: {"kind": "code", "code": "() => { ... }"}"""
+Otherwise answer with JSON only: {"kind": "code", "code": "() => { ... }"}"""
 
     CHECK_AGAIN = """Your check returned: @GOT@
 Either the page really does not meet the expected result, or your check is wrong (a wrong selector, looked at the wrong
-elements, compared the wrong thing). Decide from the outline. Answer with JSON only: {"kind": "code", "code": "..."} with
-a corrected check, or {"kind": "fails", "why": "one sentence: what the page shows instead"}."""
+elements, compared the wrong thing). Decide from the outline. Answer with JSON only: a corrected check in either form
+("texts" or "code"), or {"kind": "fails", "why": "one sentence: what the page shows instead"}."""
 
     VISUAL_Q = ('Look at this screenshot of a web page. Expected result: "@WANT@". Does the screenshot show that it holds? '
                 'Answer with JSON only: {"verdict": "pass" or "fail" or "unclear", "reason": "one sentence"}')
@@ -2337,6 +2352,49 @@ a corrected check, or {"kind": "fails", "why": "one sentence: what the page show
             return False, "the check looked at no element (checked 0), so it proves nothing"
         return ok, f"pass={bool(last.get('pass'))}, checked={last.get('checked')}, detail={str(last.get('detail'))[:200]}"
 
+    @staticmethod
+    def _norm(t):
+        return re.sub(r"\s+", " ", str(t or "")).strip()
+
+    def _text_checks(self, page, checks):
+        """A "texts" check: each {css, text} must name exactly one visible element showing exactly that text. Polled
+        like a code check. (ok, info, plain Playwright locators for the script or None)."""
+        if not isinstance(checks, list) or not checks or not all(
+                isinstance(c, dict) and str(c.get("css") or "").strip() and "text" in c for c in checks):
+            return False, "the answer held no {css, text} checks", None
+        last = [""]
+
+        def once():
+            codes, seen = [], []
+            for c in checks:
+                css, want = str(c["css"]).strip(), self._norm(c["text"])
+                try:
+                    every, vis = page.locator(css), page.locator(css).filter(visible=True)
+                    n = vis.count()
+                    if n != 1:
+                        last[0] = f"{css!r} matches {n} visible elements, not one"
+                        return None
+                    got = self._norm(vis.text_content())       # what toHaveText compares
+                except Exception as e:
+                    last[0] = f"{css!r} could not be used: {str(e)[:120]}"
+                    return None
+                seen.append(f"{css} = {got!r}")
+                if got != want:
+                    last[0] = f"{css} shows {got!r}, not {want!r}; " + "; ".join(seen[:-1])
+                    return None
+                codes.append((f"page.locator({_q(css)})" if every.count() == 1
+                              else f"page.locator({_q(css)}).filter({{ visible: true }})", want))
+            last[0] = "; ".join(seen)
+            return codes
+        got = [None]
+
+        def ok():
+            got[0] = once()
+            return got[0] is not None
+        if not ok() and not self._until(ok):
+            return False, last[0], None
+        return True, f"checked {len(checks)}: {last[0][:200]}", got[0]
+
     def _op_verify_condition(self, page, s, v, lines):
         """verify_condition(target, value): an expected result no fixed check proves as written. The model writes a check
         that runs in the page against what the page shows (no guessed selectors: it is given the page's outline and its
@@ -2351,6 +2409,11 @@ a corrected check, or {"kind": "fails", "why": "one sentence: what the page show
             ok, info = self._run_check(page, code)
             if ok:
                 self._write_check(lines, want, code)
+                return True, info, "recovery"
+        if s.get("_check_texts"):
+            ok, info, codes = self._text_checks(page, s["_check_texts"])
+            if ok:
+                self._write_texts(lines, want, codes)
                 return True, info, "recovery"
         try:
             outline = page.evaluate(self.OUTLINE_JS, 9000)[:9000]
@@ -2372,6 +2435,14 @@ a corrected check, or {"kind": "fails", "why": "one sentence: what the page show
                 return False, f"expected {want!r}: {str(ans.get('why') or info)[:200]}", "-"
             if kind == "visual":
                 return self._judge_visual(page, want, lines)
+            if kind == "texts":
+                ok, info, codes = self._text_checks(page, ans.get("checks"))
+                if ok:
+                    s["_check_texts"] = ans["checks"]
+                    self._write_texts(lines, want, codes)
+                    return True, info, "check"
+                prompt = prompt + "\n\nYou answered: " + json.dumps(ans)[:3000] + "\n" + self.CHECK_AGAIN.replace("@GOT@", info)
+                continue
             code = str(ans.get("code") or "").strip()
             if not re.match(r"^(?:\(\s*\)\s*=>|function\s*\()", code):
                 info = "the answer held no function"
@@ -2385,10 +2456,31 @@ a corrected check, or {"kind": "fails", "why": "one sentence: what the page show
         return False, f"expected {want!r}: {info}", "-"
 
     @staticmethod
-    def _write_check(lines, want, code):
+    def _checked_already(lines, want):
+        """The same expected result was just checked, with only checks since (a repair that asks for the check again
+        in other words): the script states it once."""
+        for x in reversed(lines):
+            if x == f"// check: {want}":
+                return True
+            if not (x.startswith("// check: ") or x.startswith("await expect")):
+                return False
+        return False
+
+    @classmethod
+    def _write_check(cls, lines, want, code):
+        if cls._checked_already(lines, want):
+            return
         lines.append(f"// check: {want}")
         lines.append(f"await expect.poll(async () => {{ const r = await page.evaluate({code}); "
                      f"return r && r.pass === true && r.checked > 0; }}, {{ message: {_q(want)} }}).toBe(true);")
+
+    @classmethod
+    def _write_texts(cls, lines, want, codes):
+        if cls._checked_already(lines, want):
+            return
+        lines.append(f"// check: {want}")
+        for loc, text in codes:
+            lines.append(f"await expect({loc}).toHaveText({_q(text)});")
 
     def _judge_visual(self, page, want, lines):
         if not self.vision:
@@ -2753,8 +2845,47 @@ a corrected check, or {"kind": "fails", "why": "one sentence: what the page show
         return True, f"filled {done} field(s)", "llm"
 
     # ---------- conditions, repeats, replanning ----------
+    LATE_STEPS = 3      # how many later actions a skipped "only if X is shown" step keeps watching for X
+
+    def _late_conditions(self, page, s, info, lines, log):
+        """A step that runs only when a text is shown ("decline the offer if it appears") is checked once, when its turn
+        comes; a popup that some later action brings up (the offer comes with the third item) was then never answered.
+        A skipped one keeps watching through the next few actions, until the next check: when its text appears after
+        an action, it runs right there (and the script gets it at that place, still under its if). No LLM call."""
+        pend = self._late
+        if s.get("if_text") and str(info).startswith("skipped:"):
+            pend.append([s, self.LATE_STEPS])
+            return
+        if (s.get("op") or "").startswith("verify"):
+            pend.clear()        # the case checked the page here: a popup still due would have come by now
+            return
+        if s.get("op") not in ACTION or not pend:
+            return
+        for item in list(pend):
+            w = item[0]
+            cond = str(w["if_text"])
+            if self._until(lambda: self._where(page, cond) is not None, limit=1.0):
+                pend.remove(item)
+                n0 = len(lines)
+                try:
+                    ok, got, who = self._exec(page, w, lines)
+                except Exception as e:
+                    ok, got, who = False, f"error: {str(e)[:300]}", "-"
+                self._say(f"{cond!r} appeared after {s.get('step')!r}: ran {w.get('step')!r} there")
+                log.append(dict(step=w.get("step"), op=w.get("op"), ok=ok, info=got, chosen_by=who, code=lines[n0:],
+                                locator=self._last_hit, key=self._key(w), named=self._last_named))
+            else:
+                item[1] -= 1
+                if item[1] <= 0:
+                    pend.remove(item)
+
     def _exec(self, page, s, lines):
         """step() with the plan's extras: if_text (only when that text is shown) and optional (never fails the run)."""
+        answered, self._dialog_seen = getattr(self, "_dialog_seen", False), False
+        if s.get("_answers_dialog") and answered:
+            # the click before opened a browser dialog and answered it as this step says: nothing left to do here
+            self._dialog_seen = answered
+            return True, "answered in the browser dialog the click before opened", "-"
         cond = s.get("if_text")
         where = None
         if cond:
@@ -3727,7 +3858,7 @@ a corrected check, or {"kind": "fails", "why": "one sentence: what the page show
     def _run_once(self, page, case, steps=None):
         self.usage, self.last_change, self.dialogs = {}, "", []
         self.vars, self._declared, self._case = {}, set(), case
-        self._tried, self._attempts = [], []
+        self._tried, self._attempts, self._dialog_seen, self._late = [], [], False, []
         self._banned = self._banned if self._validating else \
             [(a[0], set(a[1]), a[2]) for a in (self._mem or {}).get("avoid", []) if len(a) == 3]   # proved wrong before
         self.events, self.assumed, self.case_text = _Said(self._say), [], case
@@ -3790,6 +3921,8 @@ a corrected check, or {"kind": "fails", "why": "one sentence: what the page show
                 if not ok:
                     self._say(f"step {i} failed: {s.get('step')!r}: {(info or '')[:200]}")
                     break
+            if ok:
+                self._late_conditions(page, s, info, lines, log)
             if s.get("op") in ("open", "back", "press", "switch_tab", "close_tab") or self._switch is not None:
                 navs.clear()        # a fresh start: earlier clicks can not be undone with back
             if self._last_nav and ok:
