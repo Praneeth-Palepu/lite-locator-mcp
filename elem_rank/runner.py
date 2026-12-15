@@ -110,7 +110,7 @@ Elements on the page that match the failed step's words (numbered):
 
 First work out WHY it failed, yourself, from the evidence above: the trace, the error, the page, what the earlier
 attempts concluded, and whatever experience from earlier runs fits this page. Then decide. Reply with JSON only:
-{"diagnosis": "one sentence", "action": "one sentence: what you will do and why that fixes it", "decision": "retarget" or "steps" or "skip" or "fail", "candidate": number, "wrong_step": number, "steps": [ ... ]}
+{"diagnosis": "one sentence", "action": "one sentence: what you will do and why that fixes it", "decision": "retarget" or "steps" or "skip" or "fail", "candidate": number, "wrong_step": number, "case_issue": "optional, see below", "steps": [ ... ]}
 - "retarget": use this whenever the right element is in the numbered list. The failed step was right but the runner took the wrong element (or none): give the number of the listed
   element it should act on ("steps" can then be left out; the step is run again on that element).
 - "skip": only for an action (never a check) whose result the page already shows, such as a click on a filter that is
@@ -129,6 +129,13 @@ A step that acts on an element of the numbered list above may carry "element": i
 exactly that element instead of searching the page by the step's words.
 Never change a value the test case states and never drop or weaken a check to make the run pass: when the page really does
 not do what the case says, the decision is "fail" and "steps" is [].
+Steps marked OK in the trace did happen. If the page now asks for something they already did (a message to complete
+steps that passed, a blank or "undefined" value where the case gave one), redoing them once is reasonable; if the trace
+or the earlier attempts show they were already redone, the page contradicts them: do not redo them again.
+"case_issue" (optional): when the evidence shows the test case cannot work as written on this site, because its
+starting point or setup is wrong (it opens a page that needs an earlier step, a value it depends on was never set),
+say so in one sentence that quotes the page's exact words in quotes. It is reported to the person who wrote the case;
+the case is never changed for it. A step the case leaves out may still be written first in "steps" if it is clear.
 Write at most @MAX@ steps: only what is needed to finish the case. Do not explore.
 """
 def failure_class(why):
@@ -428,6 +435,7 @@ class Result:
     elapsed: float = 0.0
     once: list = field(default_factory=list)        # sign-up data this run typed: made fresh each time the script runs
     script: str = ""        # the exported script run on its own: "passed", "failed: ...", "not checked: ..." ("" = not run)
+    case_issues: list = field(default_factory=list)  # the case may be wrong as written (each quotes the page): for its author
 
     @property
     def usd(self):
@@ -843,6 +851,7 @@ class TestRunner:
         self._last_nav, self._avoid_for, self._avoid, self.unverified = None, {}, [], []
         self.case_text = ""
         self._case, self.events, self.assumed, self._form_on = "", [], [], False
+        self._redos, self._looks, self.case_issues, self._last_fix = 0, 0, [], set()
         self.llm, self.loc, self.margin, self.strict, self.wait = llm, locator or Locator(), margin, strict, wait
         self._grp = None
         self.planner, self.usage, self.last_change, self.dialogs = planner or llm, {}, "", []
@@ -1874,6 +1883,23 @@ class TestRunner:
                     self.assumed.append(s.get('step'))
                     self._direct = True
                     return "Same page. Clicked the element directly; something covered it."
+                except Exception:  # noqa: S110 - give up with the original error
+                    pass
+            if action in ("check", "uncheck"):
+                # a styled checkbox or radio: the real input sits under the drawn box, which takes the pointer. A click
+                # event on the input itself toggles it, as a click on the box would; kept only if it now holds the state.
+                want = action == "check"
+                try:
+                    if lv.is_checked() != want:
+                        lv.dispatch_event("click")
+                        page.wait_for_timeout(300)
+                    if lv.is_checked() == want:
+                        lines.append(f"if ((await {js}.isChecked()) !== {str(want).lower()}) "
+                                     f"await {js}.dispatchEvent('click');")
+                        self.events.append(f"unblocked {s.get('step')!r}: set the covered "
+                                           f"{'radio or checkbox' if want else 'checkbox'} directly")
+                        self._direct = True     # the normal check line would wait on the covering box
+                        return "Same page. Set the covered input directly; a styled box sits on top of it."
                 except Exception:  # noqa: S110 - give up with the original error
                     pass
             raise err
@@ -3027,7 +3053,13 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
             extra += "What the last action changed on the page:\n" + self.last_change[:600] + "\n"
         if self.dialogs:
             extra += "Browser popups seen: " + " | ".join(self.dialogs[-3:])[:300] + "\n"
-        tried = "\n".join(f"- {a}" for a in self._attempts[-5:]) or "none"
+        if _squash(str(s.get("step"))) in self._last_fix or \
+                any(x.startswith(f"{s.get('step')!r} failed") for x in self._attempts):
+            # the step a repair started with failed, or this step fails again after a repair: the repair did not work
+            # repairs keep failing: the page summary above lists elements, not plain text (a breadcrumb, a status line),
+            # which is where a wrong starting point shows; so give the page's own text, and a look at it when possible
+            extra += self._look(page, s, why)
+        tried ="\n".join(f"- {a}" for a in self._attempts[-5:]) or "none"
         kind = ("This was a CHECK. The application may really be wrong, so repair it only if the runner clearly looked at "
                 "the wrong element or too early, and keep the expected value the case states (a value the case does not "
                 "state, copied wrongly into the plan, may be corrected from the case).\n" if check else "")
@@ -3049,6 +3081,8 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
             self._attempts[-1] += f"; concluded: {str(got['diagnosis'])[:160]}"
         if isinstance(got, dict) and got.get("action"):
             self.events.append(f"doing: {str(got['action'])[:200]}")
+        if isinstance(got, dict) and got.get("case_issue"):
+            self._case_issue(page, str(got["case_issue"]))
         if isinstance(got, dict) and str(got.get("decision", "")).lower() == "fail":
             self.events.append("decided: the page does not do what the case says")
             return []
@@ -3067,6 +3101,7 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
                 self._attempts[-1] += f"; wrote: the same step on element {c}"
                 again = dict(s, _pin=found[c - 1]["locator"], _pin_hit=found[c - 1], _repair=True, _model=True)
                 again.pop("_healed", None)
+                self._last_fix = {_squash(str(s.get("step")))}
                 return [again] + [dict(x) for x in steps[k + 1:]]
             return []
         culprit = None
@@ -3099,6 +3134,15 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
                 continue
             keep.append(x)
         new = keep
+        if self._redoes(new, log):
+            self._redos += 1
+            if self._redos >= 2:
+                # the second repair that goes back over steps which passed with a visible effect: the page contradicts
+                # what was done, and doing it a third time is a loop, not a repair
+                self._attempts[-1] += "; the runner stopped it: a second repair that redoes steps which already passed"
+                self.events.append("stopped: a second repair redoes steps that already passed; the case or its setup "
+                                   "is likely wrong for this site")
+                return []
         for x in new:       # steps the case's numbering can not map: keep their own wording
             x.setdefault("step", " ".join(str(y) for y in (x.get("op"), x.get("target"), x.get("value")) if y))
         for x in new:       # the model's steps: run as written, never reworded or dropped by a runner rule
@@ -3109,6 +3153,7 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
                 c = 0
             if 0 < c <= len(found):     # the model named the element itself: that one, not a search by the step's words
                 x["_pin"], x["_pin_hit"] = found[c - 1]["locator"], found[c - 1]
+        self._last_fix = {_squash(str(x.get("step"))) for x in new[:2]}
         old = str(s.get("value"))
         # an expected value the case states is locked; a descriptive phrase ("a price and") is a fragment of the sentence
         # the planner mistook for a value, and may be corrected
@@ -3163,6 +3208,60 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
                 self.events.append(f"runner refused a repair of a check: {reason}")
                 return []
         return new
+
+    @staticmethod
+    def _page_text(page, n=1500):
+        try:
+            return re.sub(r"\s+", " ", page.inner_text("body", timeout=3000)).strip()[:n]
+        except Exception:
+            return ""
+
+    LOOK_Q = ('A browser test step keeps failing on this page: "@STEP@" ({WHY}). Quoting the exact words shown, say what '
+              'on the page explains it: an error or a message that blocks progress, an empty or odd value such as '
+              '"undefined", which page or state this is. At most 4 sentences; say "nothing" if nothing explains it.')
+
+    def _look(self, page, s, why):
+        """Evidence for a repair after earlier ones failed: the page's plain text, and (at most twice a run, only with
+        vision=) what a screenshot shows."""
+        out = ""
+        text = self._page_text(page)
+        if text:
+            out += "All visible text on the page (a message or a blank or odd value here may contradict the steps that passed):\n" \
+                + text + "\n"
+        if self.vision and self._looks < 2:
+            self._looks += 1
+            try:
+                seen = self.vision(page.screenshot(full_page=False),
+                                   self.LOOK_Q.replace("@STEP@", str(s.get("step"))[:150]).replace("{WHY}", why[:150]))
+                seen = re.sub(r"\s+", " ", str(seen)).strip()[:600]
+                if seen:
+                    out += "A look at a screenshot of the page: " + seen + "\n"
+                    self.events.append(f"looked at the page: {seen[:200]}")
+            except Exception as e:
+                self.events.append(f"could not look at the page: {str(e)[:100]}")
+        return out
+
+    def _case_issue(self, page, text):
+        """Keep a 'the case may be wrong' finding only when a phrase it quotes is really on the page."""
+        quotes = [q.strip() for q in re.findall(r"[\"“]([^\"”]{3,100})[\"”]", text)
+                  + re.findall(r"(?<![A-Za-z])['‘]([^'’]{3,100})['’](?![A-Za-z])", text)]
+        body = _squash(self._page_text(page, 20000))
+        if quotes and any(_squash(q) and _squash(q) in body for q in quotes):
+            text = text.strip()[:300]
+            if text not in self.case_issues:
+                self.case_issues.append(text)
+                self.events.append(f"case issue: {text}")
+        else:
+            self.events.append(f"case issue not kept (its quote is not on the page): {text[:160]}")
+
+    @staticmethod
+    def _redoes(new, log):
+        """True when a repair (not a restart) acts again on a step that passed with a visible effect."""
+        if not new or new[0].get("op") == "open":
+            return False
+        done = {_squash(str(x.get("step"))) for x in log
+                if x.get("ok") and x.get("op") in ACTION and not str(x.get("info") or "").startswith("No change")}
+        return any(x.get("op") in ACTION and _squash(str(x.get("step"))) in done for x in new)
 
     def _custom_select(self, page, lv, js, v, lines):
         """A dropdown that is not a <select> (a button or div that opens a list): open it, click the option by name."""
@@ -3807,7 +3906,8 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
             code = " ".join(x.get("code") or [])[:110]
             rows.append(f"{n}. {'OK' if x['ok'] or x.get('healed') else 'FAILED'} {x.get('step')!r}"
                         + (f" -> {code}" if code else "") + ("" if x["ok"] else f" ({str(x.get('info'))[:110]})"))
-        notes = [e for e in res.events if e.startswith(("diagnosis:", "wrong element:", "skipped", "runner changed", "runner dropped"))]
+        notes = [e for e in res.events if e.startswith(("diagnosis:", "wrong element:", "skipped", "runner changed", "runner dropped",
+                                                         "case issue:", "stopped:"))]
         return ("\n\nA first attempt at this test case, in a browser, failed. What it did, and what it learned:\n"
                 + "\n".join(rows)[-2200:] + "\n" + "\n".join(f"- {e[:230]}" for e in notes[-6:])
                 + "\nThe browser is now new and empty again (nothing added, nobody logged in). Write the COMPLETE list of "
@@ -3853,12 +3953,14 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
         self._say("restart: planned again from the first step in a fresh browser" + (" and passed" if again.passed else " and failed too"))
         again.events = events + ["restart: the run failed after its repairs; it was planned again from the first step in a "
                                  "fresh browser" + (" and passed" if again.passed else " and failed too")] + again.events
+        again.case_issues = [x for x in res.case_issues if x not in again.case_issues] + again.case_issues
         return again
 
     def _run_once(self, page, case, steps=None):
         self.usage, self.last_change, self.dialogs = {}, "", []
         self.vars, self._declared, self._case = {}, set(), case
         self._tried, self._attempts, self._dialog_seen, self._late = [], [], False, []
+        self._redos, self._looks, self.case_issues, self._last_fix = 0, 0, [], set()
         self._banned = self._banned if self._validating else \
             [(a[0], set(a[1]), a[2]) for a in (self._mem or {}).get("avoid", []) if len(a) == 3]   # proved wrong before
         self.events, self.assumed, self.case_text = _Said(self._say), [], case
@@ -4013,4 +4115,5 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
         stopped = any(not x["ok"] and not x.get("healed") for x in log)
         left = [x.get("step") or x.get("op") for x in steps[i:]] if stopped else []
         return Result(steps, log, lines, self.usage, list(self.dialogs), list(self.events), left,
-                      list(self.plan_issues), round(time.time() - (self._t0 or time.time()), 2))
+                      list(self.plan_issues), round(time.time() - (self._t0 or time.time()), 2),
+                      case_issues=list(self.case_issues))
