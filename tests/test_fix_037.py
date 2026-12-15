@@ -37,6 +37,8 @@ def test_restart_and_new_steps_are_not_redos():
 
 def test_a_step_that_had_no_visible_effect_may_be_redone():
     assert not TestRunner._redoes([dict(op="select", step="Choose Merit Rating Bonus 1")], LOG)
+    log = [dict(step="Add a Mocha", op="click", ok=True, info="No visible effect (accepted: no other element fits)")]
+    assert not TestRunner._redoes([dict(op="click", step="Add a Mocha")], log)
 
 
 def test_checks_are_not_redos():
@@ -81,3 +83,13 @@ def test_look_without_vision_is_text_only():
 def test_result_carries_case_issues():
     res = Result([], [], [], case_issues=["x"])
     assert res.case_issues == ["x"]
+
+
+def test_remaining_steps_are_never_cut_mid_sentence():
+    steps = [dict(step=f"Verify the price table shows plan number {i} with a price per year") for i in range(200)]
+    text = TestRunner._remaining(steps, 0)
+    rows = text.splitlines()
+    assert all(r.endswith("per year") for r in rows[:-1])
+    assert rows[-1].startswith("- ... and ") and len(text) < 4200
+    short = TestRunner._remaining(steps[:30], 0)
+    assert len(short.splitlines()) == 30 and short.endswith("per year")

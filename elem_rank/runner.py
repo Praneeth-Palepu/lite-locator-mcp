@@ -851,7 +851,7 @@ class TestRunner:
         self._last_nav, self._avoid_for, self._avoid, self.unverified = None, {}, [], []
         self.case_text = ""
         self._case, self.events, self.assumed, self._form_on = "", [], [], False
-        self._redos, self._looks, self.case_issues, self._last_fix = 0, 0, [], set()
+        self._redos, self._looks, self.case_issues, self._last_fix, self._redone = 0, 0, [], set(), set()
         self.llm, self.loc, self.margin, self.strict, self.wait = llm, locator or Locator(), margin, strict, wait
         self._grp = None
         self.planner, self.usage, self.last_change, self.dialogs = planner or llm, {}, "", []
@@ -3013,7 +3013,14 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
     @staticmethod
     def _remaining(steps, k):
         """Only the failed step and the ones after it go to the planner, not the whole case."""
-        return "\n".join(f"- {x.get('step')}" for x in steps[k:] if x.get("step"))[:1500]
+        out, size, rows = [], 0, [f"- {x.get('step')}" for x in steps[k:] if x.get("step")]
+        for i, r in enumerate(rows):     # whole steps only: a step cut mid-sentence reads as a case that is cut off
+            if size + len(r) > 4000:
+                out.append(f"- ... and {len(rows) - i} more step(s) after these")
+                break
+            out.append(r)
+            size += len(r) + 1
+        return "\n".join(out)
 
     def _replan(self, page, case, steps, k, log, why, check=False):
         """Backup when a step fails: the planner is shown everything the runner knows (the steps performed with their
@@ -3134,8 +3141,11 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
                 continue
             keep.append(x)
         new = keep
-        if self._redoes(new, log):
-            self._redos += 1
+        again = self._redoes(new, log)
+        if again:
+            # only the same steps redone a second time are a loop: going back over other steps is a new repair
+            self._redos = (self._redos + 1) if again & self._redone else 1
+            self._redone |= again
             if self._redos >= 2:
                 # the second repair that goes back over steps which passed with a visible effect: the page contradicts
                 # what was done, and doing it a third time is a loop, not a repair
@@ -3256,12 +3266,13 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
 
     @staticmethod
     def _redoes(new, log):
-        """True when a repair (not a restart) acts again on a step that passed with a visible effect."""
+        """The steps of a repair (not a restart) that act again on a step which passed with a visible effect."""
         if not new or new[0].get("op") == "open":
-            return False
+            return set()
         done = {_squash(str(x.get("step"))) for x in log
-                if x.get("ok") and x.get("op") in ACTION and not str(x.get("info") or "").startswith("No change")}
-        return any(x.get("op") in ACTION and _squash(str(x.get("step"))) in done for x in new)
+                if x.get("ok") and x.get("op") in ACTION
+                and not re.match(r"\s*(?:No change|No visible effect|skipped)", str(x.get("info") or ""))}
+        return {_squash(str(x.get("step"))) for x in new if x.get("op") in ACTION} & done
 
     def _custom_select(self, page, lv, js, v, lines):
         """A dropdown that is not a <select> (a button or div that opens a list): open it, click the option by name."""
@@ -3960,7 +3971,7 @@ elements, compared the wrong thing). Decide from the outline. Answer with JSON o
         self.usage, self.last_change, self.dialogs = {}, "", []
         self.vars, self._declared, self._case = {}, set(), case
         self._tried, self._attempts, self._dialog_seen, self._late = [], [], False, []
-        self._redos, self._looks, self.case_issues, self._last_fix = 0, 0, [], set()
+        self._redos, self._looks, self.case_issues, self._last_fix, self._redone = 0, 0, [], set(), set()
         self._banned = self._banned if self._validating else \
             [(a[0], set(a[1]), a[2]) for a in (self._mem or {}).get("avoid", []) if len(a) == 3]   # proved wrong before
         self.events, self.assumed, self.case_text = _Said(self._say), [], case

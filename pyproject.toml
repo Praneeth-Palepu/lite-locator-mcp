@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lite-locator-mcp"
-version = "0.3.6"
-description = "Runs manual test cases on any website and writes Playwright scripts that are run on their own before they count. 0.3.6 checks any expected result the page can answer (every item, order, totals) as readable Playwright code and tells in-page pop-ups from browser dialogs. Latest A/B (0.3.3 vs 0.3.2, same LLM, 3 runs per site): 6 of 6 passed vs 5 of 6, fewer LLM calls, cost per case in USD."
+version = "0.3.7"
+description = "Runs manual test cases on any website and writes Playwright scripts that are run on their own before they count. 0.3.7 stops repair loops, reads the page (text and a screenshot) when a repair fails, says when a test case itself looks wrong (quoting the page), and sets styled checkboxes without an LLM call. Latest A/B (0.3.3 vs 0.3.2, same LLM, 3 runs per site): 6 of 6 passed vs 5 of 6."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

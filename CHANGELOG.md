@@ -2,6 +2,33 @@
 
 Every release: what changed, why, and how it was checked. Reports with the full check output are in `ci/reports/`.
 
+## 0.3.7 (2026-12-15)
+**Why:** a live run on an insurance quote form failed after 20 LLM calls without naming the cause. The case opened the
+app page directly, so the app never learned which product was being quoted (the breadcrumb read "undefined
+Insurance") and the price table never appeared. The repair model saw only the page's elements, not its plain text, and
+trusted the case, so it guessed a skipped step, went back to redo steps that had passed, and looped. Styled radio
+buttons and checkboxes had also used up most of the repair budget before the run got that far. No site and no word
+list is involved in any fix.
+- **A look at the page when a repair fails.** When a step a repair wrote fails, or a step fails again after a repair,
+  the repair prompt also gets the page's visible text, and (with `vision=`) what a screenshot shows, at most twice a
+  run. Text that is not an element (a breadcrumb, a status line) is where a wrong starting point shows.
+- **A repair loop stops.** When a second repair redoes the same steps that already passed with a visible effect, the
+  run stops with "stopped: a second repair redoes steps that already passed; the case or its setup is likely wrong".
+  A step that passed with no visible effect does not count, and a restart from the first step is not a redo.
+- **"Check the case" findings.** The repair model may answer `case_issue`: the case cannot work as written on this
+  site (its starting point or setup is wrong). It is kept in `Result.case_issues` only when a phrase it quotes is on
+  the page; otherwise it is dropped with an event. The case is never changed for it, and the run still fails.
+- **Styled checkboxes and radios without an LLM call.** When a drawn box covers the real input, the runner sets the
+  input with a click event and keeps it only if the input then holds the wanted state. The script writes it the same
+  way, under an `isChecked()` guard.
+- **The repair prompt no longer cuts the case mid-sentence.** The remaining steps are given whole, up to about 4,000
+  characters, then "... and N more step(s)". At 1,500 characters a long case was cut inside a step, and the model
+  reported the case as cut off.
+
+**Checked:** the full suite (about 425 tests) and lint; 6 cases that passed before on a small hosted model (Haiku),
+run again in Locator Studio: all passed and every exported script passed on its own; the insurance case with the
+corrected start passed (USD 0.019).
+
 ## 0.3.6 (2026-12-14)
 **Why:** reviewing generated scripts against their cases found three generic gaps. An offer pop-up drawn in the page was
 handled as a browser dialog and never clicked, so a coffee-cart run did not decline the offer. A sort check was exported

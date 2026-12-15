@@ -4,7 +4,7 @@ Runs manual test cases on any website and writes Playwright scripts, at a fracti
 local models (CPU, inside the package) find the page elements for each test step, so the LLM gets a short list instead
 of whole pages, and every passing run's script is run on its own before it counts.
 
-## Status (0.3.6, December 2026)
+## Status (0.3.7, December 2026)
 
 **What a pass means:** the case ran in a real browser *and* the exported Playwright script then passed on its own in a
 new browser. A case that fails is exported as `test.fixme` with the failing step, never as a passing script.
@@ -20,10 +20,10 @@ browser each run):
 | | **0.3.3** | **3 / 3** | **213 s** | **15** | **25k** |
 
 Three runs per site is a small sample: the LLM's own run-to-run spread is larger than the speed gain, so read it as
-"no worse, likely a little faster". 0.3.4 to 0.3.6 change what a run checks and how the script reads, not how it finds
-elements; they have not been through a new A/B benchmark yet.
+"no worse, likely a little faster". 0.3.4 to 0.3.7 change what a run checks, how it repairs and how the script reads,
+not how it finds elements; they have not been through a new A/B benchmark yet.
 
-**What 0.3.4 to 0.3.6 fixed** (found by checking each generated script against its test case):
+**What 0.3.4 to 0.3.7 fixed** (found by checking each generated script against its test case):
 
 | Release | Before | Now |
 |---|---|---|
@@ -34,11 +34,15 @@ elements; they have not been through a new A/B benchmark yet.
 | 0.3.6 | "The first row is Bach, Frank" was exported as a block of page code a reviewer could not read | `await expect(page.locator(...)).toHaveText('Bach')` lines; code only for conditions that need it |
 | 0.3.6 | A hover target was located through its hidden caption, the very text the test expects to appear (`filter({ hasText: "name: user1" })`) | Only visible text names an element's card, so nothing is found through the expected result |
 | 0.3.6 | "Decline the offer if it is shown" was checked once, before the action that brings the offer, and then never again | The step keeps watching through the next few actions and runs when the offer appears |
+| 0.3.7 | A case that opened an app page directly (the app showed "undefined Insurance") failed after 20 LLM calls: the repair guessed a skipped step and redid passed steps in a loop | A second redo of the same passed steps stops the run; a failed repair gets the page's text and a screenshot read; a "check the case" finding is kept when its quote is on the page |
+| 0.3.7 | Styled radio buttons and checkboxes (a drawn box over the input) each cost a repair call | Set directly, with no LLM call, and written to the script the same way |
 
-**0.3.5 and 0.3.6 on live sites** (one run each, small hosted model):
+**0.3.5 to 0.3.7 on live sites** (one run each, small hosted model):
 
 | Case | Result | What was checked |
 |---|---|---|
+| 0.3.7, sampleapp.tricentis.com: a car insurance quote over 4 pages (vehicle, insurant, product data, price table) | passed, USD 0.019, 24 LLM calls | the price table's plans; 3 styled radio buttons and checkboxes set without an LLM call; the script passed on its own |
+| 0.3.7 regression: 6 cases that passed on 0.3.6 (coffee-cart, saucedemo, todomvc, practicesoftwaretesting, books.toscrape, the-internet) | 6 of 6 passed | every exported script passed on its own |
 | 0.3.6, the-internet.herokuapp.com: sort a table twice, hover the first picture, press Tab (11 steps) | passed, USD 0.0155 | first row "Bach, Frank" then "Smith, John" as plain `toHaveText` lines; the hover locates the first picture by position, not by its hidden caption |
 | practicesoftwaretesting.com: filter by Hammer, sort by price, add the cheapest to the cart (9 steps) | passed, 87 s, 6 LLM calls | "every product shown is a hammer" on all 7 visible products; price and Add to cart on the product page; cart line with quantity 1 |
 | books.toscrape.com (new site): open Travel, 3 expected results | passed, 141 s, 4 LLM calls | "every book listed shows a price in pounds and a star rating" and "has an Add to basket button" on all 11 books |
